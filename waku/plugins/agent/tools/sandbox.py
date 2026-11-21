@@ -65,9 +65,6 @@ _CONFIRM_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"\btee\b[^\n]*\s/(etc|usr|boot)/", "ghi vào thư mục hệ thống"),
 )
 
-_SECRET_ENV_HINT = re.compile(r"\b(printenv|env)\b", re.IGNORECASE)
-
-
 @dataclass
 class _Pending:
     command: str
