@@ -155,8 +155,10 @@ async def _ask_confirmation(
         created=time.monotonic(),
     )
     preview = command if len(command) <= 900 else command[:900] + "…"
+    # Send to the owner's private chat: the callback only accepts confirmations
+    # there, and the command preview must not be shown to a group.
     await ctx.deps.client.send_message(
-        ctx.deps.chat_id,
+        ctx.deps.user_id,
         f"<b>⚠️ Cần owner xác nhận</b>\n"
         f"<b>Lý do:</b> {reason}\n\n"
         f"<pre>{_html(preview)}</pre>",
@@ -176,8 +178,8 @@ async def _ask_confirmation(
     )
     return (
         f"Lệnh cần xác nhận vì: {reason}. "
-        "Đã gửi nút xác nhận cho owner; lệnh CHƯA được chạy. "
-        "Đừng nói với người dùng là lệnh đã chạy xong."
+        "Đã gửi nút xác nhận vào chat riêng của owner, kèm toàn bộ output sau khi chạy. "
+        "Lệnh CHƯA được chạy. Đừng nói với người dùng là lệnh đã chạy xong."
     )
 
 

@@ -108,6 +108,8 @@ async def test_risky_command_waits_for_confirmation(fake_run):
     assert "cần xác nhận" in result
     assert fake_run == []
     ctx.deps.client.send_message.assert_awaited_once()
+    # The prompt goes to the owner's DM, never to the chat the request came from.
+    assert ctx.deps.client.send_message.await_args.args[0] == OWNER_ID
     assert len(sandbox._pending) == 1
 
 
