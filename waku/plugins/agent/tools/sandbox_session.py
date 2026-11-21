@@ -12,6 +12,8 @@ so the guard cannot be bypassed by reaching the session directly.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+import socket
 import time
 from dataclasses import dataclass, field
 
@@ -29,8 +31,55 @@ class SandboxUnavailable(RuntimeError):
     """The sandbox host is not configured or cannot be reached."""
 
 
+class LocalTargetRefused(SandboxUnavailable):
+    """The configured sandbox host points back at the machine running the bot."""
+
+
 class _ShellClosed(Exception):
     """The session shell exited while a command was running."""
+
+
+def _local_addresses() -> set[str]:
+    addrs: set[str] = set()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            addrs.add(sock.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            addrs.add(info[4][0])
+    except OSError:
+        pass
+    return addrs
+
+
+def assert_remote_host(host: str) -> None:
+    """Refuse a sandbox host that resolves back to this machine.
+
+    The whole point of the sandbox is that commands never touch the host running
+    the bot. A misconfigured ``agent_sandbox_host`` (``localhost``, the box's own
+    LAN address, an alias pointing at it) would silently turn every call into
+    local execution, so it fails closed instead of connecting.
+    """
+    if not host:
+        raise LocalTargetRefused("agent_sandbox_host chưa được cấu hình.")
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError as e:
+        raise LocalTargetRefused(f"Không phân giải được host sandbox {host!r}: {e}") from e
+    local = _local_addresses()
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            continue
+        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or str(ip) in local:
+            raise LocalTargetRefused(
+                f"agent_sandbox_host {host!r} trỏ về chính máy đang chạy bot ({ip}); "
+                "từ chối chạy lệnh để không thực thi trên server này."
+            )
 
 
 @dataclass
@@ -50,6 +99,7 @@ _sessions_lock = asyncio.Lock()
 def _connect_kwargs() -> dict[str, object]:
     if not app_config.agent_sandbox_host:
         raise SandboxUnavailable("agent_sandbox_host chưa được cấu hình.")
+    assert_remote_host(app_config.agent_sandbox_host)
     kwargs: dict[str, object] = {
         "host": app_config.agent_sandbox_host,
         "port": app_config.agent_sandbox_port,

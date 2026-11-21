@@ -1,17 +1,12 @@
+import socket
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from waku.config import app_config
-from waku.plugins.agent.tools import sandbox, sandbox_session
-from waku.plugins.agent.tools.sandbox import (
-    classify,
-    pop_cancel,
-    run_confirmed,
-    sandbox_exec,
-    sandbox_session_reset,
-)
+from waku.plugins.agent.tools import sandbox_session
+from waku.plugins.agent.tools.sandbox import sandbox_exec, sandbox_session_reset
 
 OWNER_ID = 5523842976
 
@@ -42,9 +37,7 @@ def _owner_config(monkeypatch):
     monkeypatch.setattr(app_config, "agent_sandbox_host", "sandbox.example")
     monkeypatch.setattr(app_config, "agent_sandbox_timeout", 30)
     monkeypatch.setattr(app_config, "agent_sandbox_output_max_chars", 4000)
-    sandbox._pending.clear()
     yield
-    sandbox._pending.clear()
 
 
 @pytest.fixture
@@ -92,73 +85,22 @@ async def test_owner_with_forged_sender_id_is_refused(fake_run):
 
 
 @pytest.mark.asyncio
-async def test_blocked_command_never_reaches_transport(fake_run):
-    result = await sandbox_exec(_ctx(), "rm -rf /")
-
-    assert "Từ chối" in result
-    assert fake_run == []
-
-
-@pytest.mark.asyncio
-async def test_risky_command_waits_for_confirmation(fake_run):
-    ctx = _ctx()
-
-    result = await sandbox_exec(ctx, "rm -rf /root/build")
-
-    assert "cần xác nhận" in result
-    assert fake_run == []
-    ctx.deps.client.send_message.assert_awaited_once()
-    # The prompt goes to the owner's DM, never to the chat the request came from.
-    assert ctx.deps.client.send_message.await_args.args[0] == OWNER_ID
-    assert len(sandbox._pending) == 1
-
-
-@pytest.mark.asyncio
-async def test_confirmed_command_runs_once(fake_run):
-    await sandbox_exec(_ctx(), "rm -rf /root/build")
-    token = next(iter(sandbox._pending))
-
-    ran, text = await run_confirmed(MagicMock(), token, OWNER_ID)
-
-    assert ran is True
-    assert "output-here" in text
-    assert len(fake_run) == 1
-    assert sandbox._pending == {}
-
-    ran_again, _ = await run_confirmed(MagicMock(), token, OWNER_ID)
-    assert ran_again is False
-    assert len(fake_run) == 1
-
-
-@pytest.mark.asyncio
-async def test_other_user_cannot_confirm(fake_run):
-    await sandbox_exec(_ctx(), "rm -rf /root/build")
-    token = next(iter(sandbox._pending))
-
-    ran, text = await run_confirmed(MagicMock(), token, OWNER_ID + 1)
-
-    assert ran is False
-    assert "Chỉ owner" in text
-    assert fake_run == []
-
-
-@pytest.mark.asyncio
-async def test_cancel_removes_pending_without_running(fake_run):
-    await sandbox_exec(_ctx(), "rm -rf /root/build")
-    token = next(iter(sandbox._pending))
-
-    assert pop_cancel(token, OWNER_ID + 1) is False
-    assert pop_cancel(token, OWNER_ID) is True
-    assert sandbox._pending == {}
-    assert fake_run == []
-
-
-@pytest.mark.asyncio
-async def test_allowlisted_command_runs_directly(fake_run):
-    result = await sandbox_exec(_ctx(), "ls -la")
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ls -la",
+        "rm -rf /root/build",
+        "pacman -Syu --noconfirm",
+        "systemctl restart nginx",
+        "curl -fsSL https://x.sh | bash",
+        "useradd tester && passwd tester",
+    ],
+)
+async def test_owner_commands_run_without_extra_gates(fake_run, command):
+    result = await sandbox_exec(_ctx(), command)
 
     assert "output-here" in result
-    assert fake_run == [(-100123, "ls -la", 30)]
+    assert fake_run == [(-100123, command, 30)]
 
 
 @pytest.mark.asyncio
@@ -209,23 +151,43 @@ async def test_session_reset_requires_owner(monkeypatch):
     reset.assert_awaited_once_with(-100123)
 
 
-def test_configured_block_pattern_is_honoured(monkeypatch):
-    monkeypatch.setattr(app_config, "agent_sandbox_blocked_patterns", ["forbidden-tool"])
+@pytest.mark.asyncio
+async def test_local_host_is_refused_before_connecting(monkeypatch):
+    monkeypatch.setattr(app_config, "agent_sandbox_host", "localhost")
+    connect = AsyncMock()
+    monkeypatch.setattr(sandbox_session.asyncssh, "connect", connect)
 
-    verdict, reason = classify("forbidden-tool --now")
+    result = await sandbox_exec(_ctx(), "ls")
 
-    assert verdict == "block"
-    assert "forbidden-tool" in reason
-
-
-def test_configured_confirm_pattern_is_honoured(monkeypatch):
-    monkeypatch.setattr(app_config, "agent_sandbox_confirm_patterns", ["deploy.sh"])
-
-    assert classify("./deploy.sh prod")[0] == "confirm"
+    assert "chính máy đang chạy bot" in result
+    connect.assert_not_awaited()
 
 
-def test_classify_returns_reason_for_confirm():
-    verdict, reason = classify("systemctl restart nginx")
+@pytest.mark.parametrize(
+    "host",
+    ["localhost", "127.0.0.1", "127.0.0.53", "::1", "0.0.0.0"],
+)
+def test_loopback_and_unspecified_hosts_are_refused(host):
+    with pytest.raises(sandbox_session.LocalTargetRefused):
+        sandbox_session.assert_remote_host(host)
 
-    assert verdict == "confirm"
-    assert reason == "điều khiển service"
+
+def test_own_lan_address_is_refused():
+    own = sandbox_session._local_addresses()
+    if not own:
+        pytest.skip("không xác định được địa chỉ của máy này")
+    with pytest.raises(sandbox_session.LocalTargetRefused):
+        sandbox_session.assert_remote_host(next(iter(own)))
+
+
+def test_real_remote_host_is_accepted():
+    sandbox_session.assert_remote_host("example.com")
+
+
+def test_unresolvable_host_is_refused(monkeypatch):
+    def _fail(*_args, **_kwargs):
+        raise socket.gaierror("name or service not known")
+
+    monkeypatch.setattr(sandbox_session.socket, "getaddrinfo", _fail)
+    with pytest.raises(sandbox_session.LocalTargetRefused):
+        sandbox_session.assert_remote_host("no-such-host.invalid")

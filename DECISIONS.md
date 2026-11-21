@@ -219,3 +219,29 @@
   - *Merge `krau/v2`*: loại bỏ — đó là upstream của fork, không phải upstream của repo này.
   - *Merge `origin/dev`*: loại bỏ — nhánh cũ dùng layout `kmua/`, trước rename.
   - *Merge toàn bộ `tb/v2` ngay*: loại bỏ trong lượt này vì 698 file conflict sẽ chôn 3 tính năng vừa làm; để riêng.
+
+
+## 2026-11-21 (sau): Đảo ngược — full quyền trên sandbox, chỉ giữ bất biến "không chạy máy này"
+
+**Yêu cầu**: "cấp full quyền chạy server đi, nhưng tuyệt đối chỉ chạy trên server ssh kia, ko chạy server này".
+
+### 1. Bỏ blocklist + nút xác nhận
+- **Lựa chọn**: xoá `_BLOCKED_PATTERNS`, `_CONFIRM_PATTERNS`, `classify()`, `_ask_confirmation()`, `run_confirmed()`, `pop_cancel()`, `sandbox_confirm_callback`, `_pending` và hai key config `agent_sandbox_blocked_patterns` / `agent_sandbox_confirm_patterns`. Xoá `tests/test_sandbox_policy.py`.
+- **Lý do**: chủ repo là người duy nhất dùng sandbox; mỗi lệnh phải bấm nút làm việc debug nhiều bước không dùng được. Yêu cầu đổi hướng rõ ràng.
+- **Cân nhắc & Loại bỏ**:
+  - *Giữ blocklist, chỉ bỏ confirm*: loại bỏ vì người dùng nói "full quyền"; giữ nửa vời thì `rm -rf /` vẫn bị chặn mà `systemctl` lại không.
+  - *Giữ confirm cho lệnh "cực nguy hiểm"*: loại bỏ vì không có tiêu chí khách quan, và chính là thứ vừa được yêu cầu bỏ.
+  - *Xoá luôn kiểm tra owner*: loại bỏ — "full quyền" nói về phạm vi lệnh, không phải về người được chạy.
+
+### 2. "Không chạy server này" thành kiểm tra kỹ thuật, không phải lời hứa
+- **Vấn đề**: bỏ hết guard thì bất biến duy nhất còn lại là "chỉ chạy trên VPS kia". Nếu `agent_sandbox_host` bị đặt thành `localhost`, IP LAN của chính máy, hay một alias trỏ về nó, mọi lệnh sẽ **âm thầm chạy cục bộ** — đúng thứ bị cấm.
+- **Lựa chọn**: `assert_remote_host()` trong `sandbox_session._connect_kwargs()`, chạy **trước khi mở kết nối**. Phân giải host; từ chối nếu mọi/không địa chỉ nào là loopback, link-local, unspecified, hoặc trùng địa chỉ của máy này (lấy từ UDP-connect ra ngoài + `getaddrinfo(hostname)`). Fail closed: không phân giải được cũng từ chối. Lỗi mới `LocalTargetRefused(SandboxUnavailable)`.
+- **Verify thật**: `localhost` → từ chối (`::1`), `10.0.0.174` (IP LAN của máy) → từ chối, `th-bkk05.altare.global` → chạy full quyền (`rm -rf`, `systemctl`, cài gói, `cd` bền).
+- **Cân nhắc & Loại bỏ**:
+  - *So sánh `/etc/machine-id` hai bên*: loại bỏ — sandbox là container Arch **không có** `machine-id` lẫn `hostname` (đã kiểm tra), nên không dùng được.
+  - *So sánh `boot_id`*: loại bỏ — đổi mỗi lần reboot, không ổn định.
+  - *Chỉ chặn `localhost`/`127.0.0.1`*: loại bỏ — bỏ lọt IP LAN và alias trỏ về máy, đúng kịch bản nguy hiểm nhất.
+  - *Kiểm tra sau khi kết nối rồi mới chạy*: loại bỏ — đã kết nối nghĩa là đã chạm máy; phải chặn trước.
+
+### 3. Instruction cập nhật theo
+- `_AGENT_ACTION_INSTRUCTIONS` và `_OMNIROUTE_SECURITY_INSTRUCTIONS` bỏ mọi câu về "chờ xác nhận"; nói rõ owner có full quyền trên sandbox, và lý do bị từ chối chỉ còn: không phải owner, hoặc host trỏ về chính máy bot.

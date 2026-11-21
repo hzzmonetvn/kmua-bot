@@ -182,8 +182,6 @@ class _AppConfig(pydantic.BaseModel):
     agent_sandbox_workdir: str = "/root"
     agent_sandbox_timeout: int = 120
     agent_sandbox_output_max_chars: int = 12000
-    agent_sandbox_blocked_patterns: list[str] = []
-    agent_sandbox_confirm_patterns: list[str] = []
     agent_upload_dir: Path = Path("/waku/data/agent-exports")
     agent_multimodal_inputs: list[str] = [
         "photo",
