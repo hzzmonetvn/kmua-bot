@@ -328,14 +328,14 @@ async def generate_video(
     from .control import _verified_owner
 
     if not _verified_owner(ctx):
-        return "Only the bot owner can access OmniRoute video generation."
-    if not app_config.agent_omniroute_api_url:
-        return "OmniRoute API is not configured for video generation."
+        return "Only the bot owner can use 9router video generation."
+    if not app_config.agent_9router_api_url:
+        return "9router gateway is not configured for video generation."
 
-    url = f"{app_config.agent_omniroute_api_url.rstrip('/')}/api/v1/videos/generations"
+    url = f"{app_config.agent_9router_api_url.rstrip('/')}/v1/videos/generations"
     headers = {"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
-    if app_config.agent_omniroute_token:
-        headers["Authorization"] = f"Bearer {app_config.agent_omniroute_token}"
+    if app_config.agent_9router_token:
+        headers["Authorization"] = f"Bearer {app_config.agent_9router_token}"
     payload = {"prompt": prompt, "model": model}
 
     try:

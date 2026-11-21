@@ -108,21 +108,19 @@ async def test_omniroute_media_tools_hidden_and_blocked_for_nonowners(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_configured_omniroute_image_clients_restrict_generation_and_edit(monkeypatch):
+async def test_configured_image_clients_restrict_generation_and_edit(monkeypatch):
     monkeypatch.setattr(app_config, "agent_image_gen_model", "default/image")
     monkeypatch.setattr(app_config, "agent_image_edit_model", "default/edit")
-    with patch.object(app_config.agent_providers["default"], "url", "https://api.hzzmonet.io.vn/v1"), \
-         patch("waku.plugins.agent.tools.prepare.image_gen.image_gen_client", MagicMock()), \
+    with patch("waku.plugins.agent.tools.prepare.image_gen.image_gen_client", MagicMock()), \
          patch("waku.plugins.agent.tools.prepare.image_gen.image_edit_client", MagicMock()):
         ctx = _ctx(123)
         ctx.deps.client.send_chat_action = AsyncMock()
-        assert await prepare_image_gen_tools(ctx, "tool") is None
-        assert await prepare_image_edit_tools(ctx, "tool") is None
-        with pytest.raises(ModelRetry, match="Only the bot owner"):
-            await generate_image(ctx, "a cat")
-        ctx.deps.client.send_chat_action.assert_not_awaited()
+        # A dedicated image client is not the owner-gated gateway, so it stays available.
+        assert await prepare_image_gen_tools(ctx, "tool") == "tool"
+        assert await prepare_image_edit_tools(ctx, "tool") == "tool"
         with pytest.raises(ModelRetry, match="Only the bot owner"):
             await edit_image(ctx, "make it blue")
+        ctx.deps.client.send_chat_action.assert_not_awaited()
 
 
 @pytest.mark.asyncio

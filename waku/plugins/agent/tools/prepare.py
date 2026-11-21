@@ -111,13 +111,9 @@ async def prepare_powermem_tool(
 async def prepare_image_gen_tools(
     ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition
 ) -> ToolDefinition | None:
-    from .control import _omniroute_provider
-
     if image_gen.image_gen_client is not None:
-        if _omniroute_provider(app_config.agent_image_gen_model):
-            return await prepare_owner_control_tools(ctx, tool_def)
         return tool_def
-    if app_config.agent_omniroute_api_url:
+    if app_config.agent_9router_api_url:
         return await prepare_owner_control_tools(ctx, tool_def)
     return None
 
@@ -125,12 +121,7 @@ async def prepare_image_gen_tools(
 async def prepare_image_edit_tools(
     ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition
 ) -> ToolDefinition | None:
-    from .control import _omniroute_provider
-
     if image_gen.image_edit_client is not None:
-        edit_spec = app_config.agent_image_edit_model or app_config.agent_image_gen_model
-        if _omniroute_provider(edit_spec):
-            return await prepare_owner_control_tools(ctx, tool_def)
         return tool_def
     return None
 
@@ -222,11 +213,22 @@ async def prepare_owner_control_tools(
     return tool_def if _verified_owner(ctx) else None
 
 
-async def prepare_omniroute_tools(
+async def prepare_nine_router_tools(
     ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition
 ) -> ToolDefinition | None:
-    """Show OmniRoute API management tools ONLY to the bot owner (@Hzzmonet / 5523842976)."""
-    if not app_config.agent_omniroute_token:
+    """Show 9router gateway tools ONLY to the bot owner (app_config.owners)."""
+    if not app_config.agent_9router_api_url:
+        return None
+    if await prepare_owner_control_tools(ctx, tool_def) is None:
+        return None
+    return tool_def
+
+
+async def prepare_sandbox_tools(
+    ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    """Show remote sandbox tools ONLY to the bot owner, and only when configured."""
+    if not app_config.agent_sandbox_host:
         return None
     if await prepare_owner_control_tools(ctx, tool_def) is None:
         return None
@@ -236,7 +238,7 @@ async def prepare_omniroute_tools(
 async def prepare_video_gen_tools(
     ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition
 ) -> ToolDefinition | None:
-    """Show video generation tools when OmniRoute API URL is configured."""
-    if app_config.agent_omniroute_api_url:
+    """Show video generation tools when the 9router gateway is configured."""
+    if app_config.agent_9router_api_url:
         return await prepare_owner_control_tools(ctx, tool_def)
     return None

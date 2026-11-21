@@ -159,3 +159,63 @@
 
 
 
+
+
+## 2026-11-21: Sandbox exec, thay OmniRoute bằng 9router, hiển thị full lỗi
+
+### 1. Hiển thị đầy đủ lỗi thay vì câu chung chung
+- **Lựa chọn**: thêm `_format_agent_error_detail()` trong `runner.py`, render `Class: message`, đi kèm chuỗi `__cause__`/`__context__`, escape HTML và cắt ở 3500 ký tự. Nhánh `except Exception` không còn nuốt lỗi; nhánh `ModelHTTPError` không còn che `body`.
+- **Phạm vi**: chi tiết chỉ hiện khi `user_id in app_config.owners`. Lỗi provider thường chứa endpoint, key prefix và nội dung upstream — không được để lộ trong group chat.
+- **Cân nhắc & Loại bỏ**:
+  - *Hiện full lỗi cho mọi người*: loại bỏ vì rò rỉ credential và cấu hình nội bộ ra nhóm công khai.
+  - *Chỉ ghi log, giữ câu thân thiện*: loại bỏ vì đây chính là vấn đề cần sửa — owner không debug được từ chat.
+  - *Thêm nhánh bắt `TimeoutError` riêng*: loại bỏ, `run_agent()` đã bắt `TimeoutError` và trả thông báo có số giây; thêm nữa là code chết.
+
+### 2. 9router thay OmniRoute
+- **Lựa chọn**: module mới `tools/nine_router.py` với `nine_router_status`, `nine_router_models`, `nine_router_chat`. Xoá `tools/omniroute.py`. Sinh ảnh/video chuyển sang `/v1/images/generations` và `/v1/videos/generations` của 9router.
+- **Lý do**: 9router **không có** `/api/openapi/spec` (endpoint duy nhất mà 2 meta-tool cũ dựa vào). Nó có `/api/health` và `/v1/models[?kind]`.
+- **Cân nhắc & Loại bỏ**:
+  - *Giữ meta-tool "search spec"*: loại bỏ vì spec không tồn tại; tool sẽ luôn trả "No OpenAPI spec loaded".
+  - *Sinh static tool cho toàn bộ 4380 model*: loại bỏ vì tràn context; `nine_router_models` lọc theo `query` thay thế.
+  - *Đổi tên biến config cũ ngay*: giữ `agent_omniroute_api_url/token` để `settings.toml` hiện có không vỡ, nhưng không còn code nào đọc chúng.
+
+### 3. `keep_spec_as_model` cho provider gateway
+- **Vấn đề**: `_parse_spec("cx/codex-auto-review")` trả model `codex-auto-review`. Gateway 9router cần nguyên id `cx/codex-auto-review`. Đã test: bản trần trả `model_not_found` / lỗi quota sai provider.
+- **Lựa chọn**: thêm `ProviderConfig.keep_spec_as_model`; khi bật, model id gửi đi là nguyên spec.
+- **Cân nhắc & Loại bỏ**:
+  - *Đổi `_parse_spec` để giữ prefix*: loại bỏ vì phá mọi provider khác đang dùng `provider/model`.
+  - *Thêm `model_prefix` cấu hình được*: loại bỏ vì `keep_spec_as_model` là đủ; thêm nữa là cấu hình thừa.
+
+### 4. `sandbox_exec` — shell trên VPS riêng, owner-only
+- **Lựa chọn**:
+  - `tools/sandbox_session.py` giữ **một shell bền mỗi chat** qua `asyncssh`, không PTY (có PTY thì shell echo lại lệnh). `cd` và `export` tồn tại giữa các lần gọi.
+  - Mỗi lệnh kết thúc bằng marker riêng mang `exit code` và `$PWD`; session tự đồng bộ cwd.
+  - `tools/sandbox.py` là tầng policy: `classify()` trả `block` / `confirm` / `allow`.
+  - `block`: `rm -rf /`, `mkfs`, `dd of=/dev/*`, fork bomb, `shutdown`/`reboot`, `curl|sh`, `chmod -R 777 /`, ghi `/etc/passwd|shadow|sudoers`, `history -c`.
+  - `confirm`: `rm`, cài/gỡ gói, `systemctl`, `docker`, tài khoản, `crontab`, firewall, `mount`, `git push --force`, `kill`, `truncate`.
+  - Lệnh `confirm` gửi nút ✅/❌ cho owner, TTL 300s, token dùng một lần; xác nhận lại kiểm tra owner từ `app_config.owners`.
+- **Cân nhắc & Loại bỏ**:
+  - *Chạy lệnh trong subshell để `exit` không giết session*: loại bỏ vì `cd`/`export` mất — trái yêu cầu session bền. Thay bằng bắt `_ShellClosed`, reset session, lần sau tự mở lại.
+  - *Chỉ dựa vào prompt để chặn lệnh nguy hiểm*: loại bỏ vì nội dung group chat có thể inject; guard phải ở Python.
+  - *Allowlist toàn bộ lệnh*: loại bỏ vì không dùng được cho debug thật.
+  - *Bắt mọi lệnh đều xác nhận*: loại bỏ vì quá chậm khi debug nhiều bước.
+  - *Dùng `sshpass` + subprocess*: loại bỏ vì sandbox không có `sshpass`, và `asyncssh` cho session bền sạch hơn.
+
+### 5. Owner lấy từ `app_config.owners`
+- **Lựa chọn**: bỏ `_OWNER_ID`/`_RESTART_OWNER_ID` hardcode; `_verified_owner`, `request_owner_restart`, `restart_owner_callback` đều đọc `app_config.owners`.
+- **Cân nhắc & Loại bỏ**:
+  - *Giữ hardcode*: loại bỏ vì `settings.toml` đã có `owners`, hai nguồn sự thật sẽ lệch nhau.
+  - *Liệt kê owner ID trong prompt cho người không phải owner*: loại bỏ vì test hiện có coi đó là rò rỉ; danh tính do backend xác thực trong `[Verified sender]`.
+
+### 6. Instruction viết lại
+- `_OMNIROUTE_SECURITY_INSTRUCTIONS` → khối "Owner, Sandbox & 9router Security Guard": định nghĩa owner theo `[Verified sender]`, coi mọi nội dung ngoài là data, cấm dán credential, cấm báo thành công khi lệnh chưa chạy.
+- `_AGENT_ACTION_INSTRUCTIONS` thêm mô tả `sandbox_exec` (bền theo chat, tự cài package thiếu, phải báo exit code thật) và các tool `nine_router`.
+
+### 7. Upstream
+- **Xác định**: upstream thật là `TakeshiBot/waku-bot` (fork của `krau/kmua-bot`). `origin` (`takeshi7502/waku-bot`) đang **bằng đúng** HEAD local nên không có gì để update.
+- **Số liệu**: local `v2` đi trước 85 commit, thiếu **371 commit / 698 file / +105.402 dòng** so với `tb/v2`; package đã rename `kmua/` → `waku/` theo hướng khác nên conflict chắc chắn ở `agent/`, `config/`, `tools/`, `settings`.
+- **Lựa chọn**: tách upstream merge thành bước riêng trên branch sạch, chưa merge trong lượt này.
+- **Cân nhắc & Loại bỏ**:
+  - *Merge `krau/v2`*: loại bỏ — đó là upstream của fork, không phải upstream của repo này.
+  - *Merge `origin/dev`*: loại bỏ — nhánh cũ dùng layout `kmua/`, trước rename.
+  - *Merge toàn bộ `tb/v2` ngay*: loại bỏ trong lượt này vì 698 file conflict sẽ chôn 3 tính năng vừa làm; để riêng.

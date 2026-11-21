@@ -61,8 +61,8 @@ redis_password = ""
 #######################################################################
 
 agent = true
-agent_model = "default/deepseek-v4-flash" # Model chat chính của bot.
-agent_model_multimodal = "vision/kr/claude-haiku-4.5" # Model phụ để AI đọc ảnh/sticker nếu model chat chính không hỗ trợ hoặc đọc ảnh kém; bỏ trống thì dùng agent_model.
+agent_model = "cx/codex-auto-review" # Model chat chính của bot.
+agent_model_multimodal = "cx/gpt-6-luna" # Model phụ để AI đọc ảnh/sticker; bỏ trống thì dùng agent_model.
 agent_messages_threshold = 20
 # Giới hạn trên mỗi lượt: số request tới model, lần gọi công cụ và tổng token.
 agent_request_limit = 12
@@ -109,6 +109,29 @@ agent_sticker_memory = true
 # agent_sticker_embed_model = "openai/text-embedding-3-small"
 agent_sticker_embed_dimensions = 64
 
+#######################################################################
+
+# 9router gateway (OpenAI-compatible). Replaces the old OmniRoute admin API.
+# Point it at your gateway and paste a key from the 9router dashboard.
+agent_9router_api_url = "http://localhost:20128"
+agent_9router_token = ""
+
+# Remote sandbox for the owner-only sandbox_exec tool.
+# This must be a SEPARATE host, never the machine running the bot.
+# Commands run as this user; keep it non-root where possible.
+agent_sandbox_host = "" # e.g. "sandbox.example.org"
+agent_sandbox_port = 22
+agent_sandbox_user = "root"
+agent_sandbox_password = "" # hoặc dùng agent_sandbox_key_path
+agent_sandbox_key_path = "" # ưu tiên key hơn password
+agent_sandbox_workdir = "/root"
+agent_sandbox_timeout = 120
+agent_sandbox_output_max_chars = 12000
+# Lệnh khớp các mẫu này bị từ chối tuyệt đối (ngoài danh sách mặc định trong code).
+agent_sandbox_blocked_patterns = []
+# Lệnh khớp các mẫu này cần owner bấm nút xác nhận trước khi chạy.
+agent_sandbox_confirm_patterns = []
+
 # Periodic sticker / reaction: force the model to call the tool every N conversations.
 # Set to 0 to disable.
 agent_periodic_sticker_interval = 10
@@ -125,6 +148,14 @@ agent_periodic_reaction_interval = 5
 url = "https://api.deepseek.com"
 key = "YOUR_DEEPSEEK_API_KEY"
 type = "chat_completions"
+
+# `cx/...` model specs resolve here. 9router routes on the full prefixed id
+# ("cx/codex-auto-review"), so keep_spec_as_model keeps the prefix intact.
+[agent_providers.cx]
+url = "http://localhost:20128/v1"
+key = "YOUR_9ROUTER_KEY"
+type = "chat_completions"
+keep_spec_as_model = true
 
 [agent_providers.vision]
 url = "https://example.com/v1"

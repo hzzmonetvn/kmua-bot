@@ -214,12 +214,17 @@ async def test_video_generation_requires_verified_owner_before_network():
 
 
 @pytest.mark.asyncio
-async def test_omniroute_owner_permission_guard():
-    from waku.plugins.agent.tools.omniroute import search_omniroute_api, call_omniroute_api
-    from waku.plugins.agent.tools.prepare import prepare_omniroute_tools
+async def test_nine_router_owner_permission_guard():
+    from waku.plugins.agent.tools.nine_router import nine_router_chat, nine_router_models
+    from waku.plugins.agent.tools.prepare import prepare_nine_router_tools
 
     deps_non_owner = MagicMock()
     deps_non_owner.user_id = 123456789
+    deps_non_owner.message.from_user.id = 123456789
+    deps_non_owner.message.from_user.is_bot = False
+    deps_non_owner.message.sender_chat = None
+    deps_non_owner.is_guest_mode = False
+    deps_non_owner.callback_user = None
     ctx_non_owner = MagicMock()
     ctx_non_owner.deps = deps_non_owner
     deps_owner = MagicMock()
@@ -232,15 +237,14 @@ async def test_omniroute_owner_permission_guard():
     ctx_owner = MagicMock()
     ctx_owner.deps = deps_owner
 
-    with pytest.raises(PermissionError) as exc_info:
-        await call_omniroute_api(ctx_non_owner, method="GET", path="/api/models")
-    assert "Access denied" in str(exc_info.value)
-    refusal = await search_omniroute_api(ctx_non_owner, query="models")
+    refusal = await nine_router_models(ctx_non_owner)
+    assert "Từ chối quyền" in refusal
+    refusal = await nine_router_chat(ctx_non_owner, model="cx/gpt-6-luna", prompt="hi")
     assert "Từ chối quyền" in refusal
 
     tool_def = MagicMock()
     with patch("waku.plugins.agent.tools.prepare.app_config") as mock_cfg:
-        mock_cfg.agent_omniroute_token = "token123"
+        mock_cfg.agent_9router_api_url = "http://localhost:20128"
         mock_cfg.owners = [5523842976]
-        assert await prepare_omniroute_tools(ctx_non_owner, tool_def) is None
-        assert await prepare_omniroute_tools(ctx_owner, tool_def) is tool_def
+        assert await prepare_nine_router_tools(ctx_non_owner, tool_def) is None
+        assert await prepare_nine_router_tools(ctx_owner, tool_def) is tool_def

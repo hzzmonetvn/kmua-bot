@@ -21,7 +21,6 @@ _RESTART_DELAY_SECONDS = 2
 _PENDING_RELOAD_STATUS_PATH = Path("data/pending_reload_status.json")
 _RELOAD_CALLBACK_PREFIX = "reload_cfg"
 _RESTART_CALLBACK_PREFIX = "restart_owner"
-_RESTART_OWNER_ID = 5523842976
 _CONFIRM_TTL_SECONDS = 300
 _PENDING_CONFIRMATIONS: dict[tuple[int, int], tuple[int, str, float]] = {}
 
@@ -115,12 +114,12 @@ def _consume_confirmation(message: pyrogram.types.Message, user_id: int, action:
 
 
 async def request_owner_restart(client: Client, requester_id: int) -> pyrogram.types.Message:
-    if requester_id != _RESTART_OWNER_ID:
-        raise PermissionError("Only the designated owner can request a restart")
+    if requester_id not in app_config.owners:
+        raise PermissionError("Only a designated owner can request a restart")
     if not _restart_supported():
         raise RuntimeError("Restart requires a supervised deployment")
     message = await client.send_message(
-        _RESTART_OWNER_ID,
+        requester_id,
         "<b>🔄 Xác nhận restart</b>\n\nBot sẽ restart mà không reload config.\n\nBấm ✅ để tiếp tục hoặc ❌ để huỷ.",
         reply_markup=InlineKeyboardMarkup([[
             InlineKeyboardButton("✅", callback_data=f"{_RESTART_CALLBACK_PREFIX} confirm"),
@@ -128,9 +127,9 @@ async def request_owner_restart(client: Client, requester_id: int) -> pyrogram.t
         ]]),
         parse_mode=ParseMode.HTML,
     )
-    if message.chat.id != _RESTART_OWNER_ID or message.from_user is None or not message.from_user.is_bot:
+    if message.chat.id != requester_id or message.from_user is None or not message.from_user.is_bot:
         raise ValueError("Restart confirmation was not sent by the bot to owner chat")
-    _register_confirmation(message, _RESTART_OWNER_ID, "restart")
+    _register_confirmation(message, requester_id, "restart")
     return message
 
 
@@ -284,15 +283,16 @@ async def reload_callback(client: Client, query: pyrogram.types.CallbackQuery):
 async def restart_owner_callback(client: Client, query: pyrogram.types.CallbackQuery):
     if query.message is None or query.data is None:
         return
+    caller_id = query.from_user.id if query.from_user is not None else None
     if (
-        query.message.chat.id != _RESTART_OWNER_ID
+        caller_id not in app_config.owners
+        or query.message.chat.id != caller_id
         or query.from_user is None
         or query.from_user.is_bot
-        or query.from_user.id != _RESTART_OWNER_ID
         or query.message.sender_chat is not None
         or query.message.from_user is None
         or not query.message.from_user.is_bot
-        or not _consume_confirmation(query.message, _RESTART_OWNER_ID, "restart")
+        or not _consume_confirmation(query.message, caller_id, "restart")
     ):
         await query.answer("Xác nhận không hợp lệ hoặc đã hết hạn.", show_alert=True, cache_time=0)
         return
@@ -313,5 +313,5 @@ async def restart_owner_callback(client: Client, query: pyrogram.types.CallbackQ
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
     )
-    await _save_pending_reload_status(query.message, _RESTART_OWNER_ID, [])
-    asyncio.create_task(_exit_after_reload(_RESTART_OWNER_ID))
+    await _save_pending_reload_status(query.message, caller_id, [])
+    asyncio.create_task(_exit_after_reload(caller_id))

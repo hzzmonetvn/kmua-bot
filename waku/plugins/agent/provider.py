@@ -48,6 +48,8 @@ def make_chat_model(
         spec = app_config.agent_model
     provider_name, model_name = _parse_spec(spec)
     cfg = _get_provider(provider_name)
+    if getattr(cfg, "keep_spec_as_model", False):
+        model_name = spec.strip()
     openai_provider = _make_openai_provider(provider_name)
     if cfg.type == "responses":
         return OpenAIResponsesModel(

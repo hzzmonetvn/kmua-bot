@@ -1,4 +1,5 @@
 import asyncio
+import html
 from typing import Any
 
 import pydantic_ai
@@ -33,6 +34,28 @@ from waku.plugins.agent.datatype import EndTurn
 from waku.plugins.agent.output import StreamingOutput, TypingKeepAlive, reply_output
 from waku.plugins.agent.prompt import check_needs_multimodal
 from waku.plugins.agent.whitelist import is_chat_allowed
+
+_MAX_ERROR_DETAIL_CHARS = 3500
+
+
+def _format_agent_error_detail(exc: BaseException) -> str:
+    """Render the full error for the owner-facing reply.
+
+    Includes the exception class, the complete message/body, and the chained
+    cause when there is one, so a failing provider or tool can be diagnosed
+    from the chat instead of only from the logs.
+    """
+    parts = [f"{exc.__class__.__name__}: {exc}"]
+    cause = exc.__cause__ or exc.__context__
+    seen = {id(exc)}
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        parts.append(f"↳ {cause.__class__.__name__}: {cause}")
+        cause = cause.__cause__ or cause.__context__
+    detail = "\n".join(parts)
+    if len(detail) > _MAX_ERROR_DETAIL_CHARS:
+        detail = detail[:_MAX_ERROR_DETAIL_CHARS] + "\n…(truncated)"
+    return f"<pre>{html.escape(detail)}</pre>"
 
 
 async def get_chat_model_override(chat_id: int, role: str = "main") -> str | None:
@@ -474,32 +497,20 @@ async def _run_agent_impl(
             ]
         )
         status_code = getattr(e, "status_code", None)
+        base = i18n.t("bot.msg.agent.errors.model_http", locale=lang).format(
+            code=status_code or "n/a"
+        )
+        if user_id in app_config.owners:
+            base = f"{base}\n\n{_format_agent_error_detail(e)}"
         if is_guest_mode:
-            base = i18n.t("bot.msg.agent.errors.interrupted", locale=lang).format(
-                error=f"{e.__class__.__name__}"
-            )
             await reply_output(client, message, base, deps=deps)
-        elif status_code == 400:
-            await message.reply_text(
-                i18n.t("bot.msg.agent.errors.model_http_400", locale=lang),
-                reply_markup=markup,
-            )
-        elif status_code:
-            await message.reply_text(
-                i18n.t("bot.msg.agent.errors.model_http", locale=lang).format(
-                    code=status_code
-                ),
-            )
         else:
-            await message.reply_text(
-                i18n.t("bot.msg.agent.errors.interrupted", locale=lang).format(
-                    error=f"{e.__class__.__name__}"
-                ),
-                reply_markup=markup,
-            )
+            await message.reply_text(base, reply_markup=markup)
     except Exception as e:
-        logger.error(f"Agent run error: {e.__class__.__name__} - {e}")
-        err_text = "Mình chưa thực hiện được yêu cầu này do thao tác backend bị Telegram hoặc hệ thống từ chối. Thử cách khác giúp mình nha."
+        logger.exception(f"Agent run error: {e.__class__.__name__} - {e}")
+        err_text = "Mình chưa thực hiện được yêu cầu này."
+        if user_id in app_config.owners:
+            err_text = f"{err_text}\n\n{_format_agent_error_detail(e)}"
         if is_guest_mode:
             await reply_output(client, message, err_text, deps=deps)
         else:

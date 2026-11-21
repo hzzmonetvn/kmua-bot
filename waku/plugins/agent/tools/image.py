@@ -15,7 +15,7 @@ from waku.logger import logger
 from waku.services import image_gen
 
 from .. import datatype, state
-from .control import _omniroute_provider, _verified_owner
+from .control import _verified_owner
 
 
 async def _download_with_timeout(
@@ -117,11 +117,8 @@ async def generate_image(
             )
         )
 
-    if (
-        image_gen.image_gen_client and _omniroute_provider(app_config.agent_image_gen_model)
-        or not image_gen.image_gen_client and app_config.agent_omniroute_api_url
-    ) and not _verified_owner(ctx):
-        raise ModelRetry("Only the bot owner can access OmniRoute image generation.")
+    if not image_gen.image_gen_client and app_config.agent_9router_api_url and not _verified_owner(ctx):
+        raise ModelRetry("Only the bot owner can use 9router image generation.")
 
     await ctx.deps.client.send_chat_action(
         chat_id=ctx.deps.chat_id,
@@ -138,11 +135,11 @@ async def generate_image(
             raise ModelRetry(f"Image generation failed: {result.error}")
         image_bytes = result.data
         revised_prompt = result.revised_prompt
-    elif app_config.agent_omniroute_api_url:
-        url = f"{app_config.agent_omniroute_api_url.rstrip('/')}/api/v1/images/generations"
+    elif app_config.agent_9router_api_url:
+        url = f"{app_config.agent_9router_api_url.rstrip('/')}/v1/images/generations"
         headers = {"User-Agent": "Mozilla/5.0", "Content-Type": "application/json"}
-        if app_config.agent_omniroute_token:
-            headers["Authorization"] = f"Bearer {app_config.agent_omniroute_token}"
+        if app_config.agent_9router_token:
+            headers["Authorization"] = f"Bearer {app_config.agent_9router_token}"
         payload = {
             "prompt": prompt,
             "model": model,
@@ -233,16 +230,14 @@ async def edit_image(
     Args:
         prompt: Detailed description of what changes to make to the image.
     """
-    if image_gen.image_edit_client and _omniroute_provider(
-        app_config.agent_image_edit_model or app_config.agent_image_gen_model
-    ) and not _verified_owner(ctx):
-        raise ModelRetry("Only the bot owner can access OmniRoute image editing.")
-    if not image_gen.image_edit_client:
+    if image_gen.image_edit_client is None:
         return ToolReturn(
             return_value=ImageOperationResult(
                 success=False, message="Image editing service is not configured."
             )
         )
+    if not _verified_owner(ctx):
+        raise ModelRetry("Only the bot owner can use image editing.")
     edit_client = image_gen.image_edit_client
     if not prompt or not prompt.strip():
         raise ModelRetry("A non-empty prompt is required to edit an image.")
