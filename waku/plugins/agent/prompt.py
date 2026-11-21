@@ -1,5 +1,7 @@
 import asyncio
 import mimetypes
+import tarfile
+import zipfile
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from io import BytesIO
@@ -30,6 +32,92 @@ from waku.config import app_config
 from waku.logger import logger
 from waku.plugins.agent import datatype, state
 from waku.plugins.agent.message_text import get_message_text_markdown
+
+
+def _bdecode(b: bytes, idx: int = 0) -> tuple[Any, int]:
+    """Decode bencoded data (used for .torrent files)."""
+    if idx >= len(b):
+        raise ValueError("Unexpected end of bencoded data")
+    c = b[idx : idx + 1]
+    if c == b"i":
+        end = b.index(b"e", idx + 1)
+        return int(b[idx + 1 : end]), end + 1
+    elif c.isdigit():
+        colon = b.index(b":", idx)
+        length = int(b[idx:colon])
+        start = colon + 1
+        return b[start : start + length], start + length
+    elif c == b"l":
+        idx += 1
+        res = []
+        while idx < len(b) and b[idx : idx + 1] != b"e":
+            val, idx = _bdecode(b, idx)
+            res.append(val)
+        return res, idx + 1
+    elif c == b"d":
+        idx += 1
+        res = {}
+        while idx < len(b) and b[idx : idx + 1] != b"e":
+            k, idx = _bdecode(b, idx)
+            v, idx = _bdecode(b, idx)
+            key_str = k.decode("utf-8", "replace") if isinstance(k, bytes) else str(k)
+            res[key_str] = v
+        return res, idx + 1
+    raise ValueError(f"Invalid bencode prefix: {c!r}")
+
+
+def _parse_torrent_info(raw_bytes: bytes, file_name: str) -> str:
+    """Extract metadata and file list from a .torrent file."""
+    try:
+        data, _ = _bdecode(raw_bytes)
+        if not isinstance(data, dict):
+            return f"[Torrent: {file_name or 'file.torrent'}]"
+        info = data.get("info", {})
+        if not isinstance(info, dict):
+            return f"[Torrent: {file_name or 'file.torrent'}]"
+
+        name = info.get("name")
+        if isinstance(name, bytes):
+            name = name.decode("utf-8", "replace")
+        elif not name:
+            name = file_name or "torrent"
+
+        lines = [f"[Torrent File: {file_name or name}]"]
+        if "comment" in data:
+            c = data["comment"]
+            if isinstance(c, bytes):
+                c = c.decode("utf-8", "replace")
+            lines.append(f"Comment: {c}")
+        if "created by" in data:
+            cb = data["created by"]
+            if isinstance(cb, bytes):
+                cb = cb.decode("utf-8", "replace")
+            lines.append(f"Created by: {cb}")
+
+        # Check files
+        if "files" in info and isinstance(info["files"], list):
+            files = info["files"]
+            total_size = sum(f.get("length", 0) for f in files if isinstance(f, dict))
+            total_mb = total_size / (1024 * 1024)
+            lines.append(f"Total files: {len(files)} (Total size: {total_mb:.2f} MB)")
+            for f in files[:50]:
+                if not isinstance(f, dict):
+                    continue
+                path_parts = f.get("path", [])
+                p_str = "/".join(
+                    p.decode("utf-8", "replace") if isinstance(p, bytes) else str(p)
+                    for p in path_parts
+                )
+                length_kb = f.get("length", 0) / 1024
+                lines.append(f"- {p_str} ({length_kb:.1f} KB)")
+            if len(files) > 50:
+                lines.append(f"... and {len(files) - 50} more files")
+        elif "length" in info:
+            length_mb = info["length"] / (1024 * 1024)
+            lines.append(f"Single file: {name} ({length_mb:.2f} MB)")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"[Torrent File: {file_name or 'file.torrent'} - parse error: {e}]"
 
 
 async def _download_media_with_timeout(
@@ -180,6 +268,28 @@ async def get_input_prompt(
                                         media_type=video.mime_type,
                                     )
                                 )
+                case pyrogram.enums.MessageMediaType.ANIMATION:
+                    animation = media_message.animation
+                    if (
+                        animation
+                        and animation.file_id
+                        and animation.file_size
+                        and animation.file_size <= 20 * 1024 * 1024
+                    ):
+                        if (
+                            "animation" in app_config.agent_multimodal_inputs
+                            or "video" in app_config.agent_multimodal_inputs
+                        ):
+                            anim_file = await _download_media_with_timeout(
+                                client, animation.file_id
+                            )
+                            if anim_file:
+                                contents.append(
+                                    BinaryContent(
+                                        data=anim_file.getvalue(),
+                                        media_type=animation.mime_type or "video/mp4",
+                                    )
+                                )
                 case pyrogram.enums.MessageMediaType.AUDIO:
                     audio = media_message.audio
                     if (
@@ -228,22 +338,23 @@ async def get_input_prompt(
                         and document.file_size <= 10 * 1024 * 1024
                     ):
                         mime_type = document.mime_type
+                        file_name = document.file_name or ""
                         # .txt tg 返回的是 'text/plain; charset=utf-8'
                         # markdown 返回的却是 'text/markdown'...
                         if not mime_type:
-                            thetype, _ = mimetypes.guess_type(document.file_name)
+                            thetype, _ = mimetypes.guess_type(file_name)
                             mime_type = thetype or "application/octet-stream"
-                        if mime_type.split(";")[0].startswith("text/"):
-                            doc_file = await _download_media_with_timeout(
-                                client, document.file_id
+
+                        clean_mime = mime_type.split(";")[0].strip().lower()
+
+                        # Image sent as document (e.g. uncompressed photo, PNG, WEBP, JPEG)
+                        is_image_doc = (
+                            clean_mime.startswith("image/")
+                            or file_name.lower().endswith(
+                                (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
                             )
-                            if doc_file:
-                                try:
-                                    text = doc_file.getvalue().decode("utf-8")
-                                    contents.append(text)
-                                except UnicodeDecodeError:
-                                    pass
-                        elif mime_type in app_config.agent_multimodal_inputs:
+                        )
+                        if is_image_doc and "photo" in app_config.agent_multimodal_inputs:
                             doc_file = await _download_media_with_timeout(
                                 client, document.file_id
                             )
@@ -251,23 +362,153 @@ async def get_input_prompt(
                                 contents.append(
                                     BinaryContent(
                                         data=doc_file.getvalue(),
-                                        media_type=mime_type,
+                                        media_type=clean_mime
+                                        if clean_mime.startswith("image/")
+                                        else "image/jpeg",
                                     )
                                 )
+                        elif clean_mime.startswith("text/") or file_name.lower().endswith(
+                            (
+                                ".txt",
+                                ".md",
+                                ".py",
+                                ".json",
+                                ".yaml",
+                                ".yml",
+                                ".toml",
+                                ".csv",
+                                ".tsv",
+                                ".log",
+                                ".sh",
+                                ".bash",
+                                ".zsh",
+                                ".js",
+                                ".ts",
+                                ".jsx",
+                                ".tsx",
+                                ".html",
+                                ".css",
+                                ".xml",
+                                ".sql",
+                                ".c",
+                                ".cpp",
+                                ".h",
+                                ".hpp",
+                                ".rs",
+                                ".go",
+                                ".java",
+                                ".kt",
+                                ".php",
+                                ".rb",
+                                ".lua",
+                                ".env",
+                                ".ini",
+                                ".conf",
+                            )
+                        ):
+                            doc_file = await _download_media_with_timeout(
+                                client, document.file_id
+                            )
+                            if doc_file:
+                                raw_bytes = doc_file.getvalue()
+                                decoded_text = None
+                                for encoding in ("utf-8", "gb18030", "latin-1"):
+                                    try:
+                                        decoded_text = raw_bytes.decode(encoding)
+                                        break
+                                    except UnicodeDecodeError:
+                                        continue
+                                if decoded_text is not None:
+                                    header = f"[{file_name}]\n" if file_name else ""
+                                    contents.append(f"{header}{decoded_text}")
                         elif (
-                            document.mime_type.startswith("image/")
-                            and "photo" in app_config.agent_multimodal_inputs
+                            clean_mime == "application/zip"
+                            or clean_mime == "application/x-zip-compressed"
+                            or file_name.lower().endswith(".zip")
+                        ):
+                            doc_file = await _download_media_with_timeout(
+                                client, document.file_id
+                            )
+                            if doc_file:
+                                try:
+                                    with zipfile.ZipFile(doc_file) as zf:
+                                        infolist = zf.infolist()
+                                        lines = [f"[Archive ZIP: {file_name or 'archive.zip'}]"]
+                                        lines.append(f"Total files: {len(infolist)}")
+                                        # List up to 50 items
+                                        for info in infolist[:50]:
+                                            size_kb = info.file_size / 1024
+                                            lines.append(f"- {info.filename} ({size_kb:.1f} KB)")
+                                        if len(infolist) > 50:
+                                            lines.append(f"... and {len(infolist) - 50} more files")
+                                        contents.append("\n".join(lines))
+                                except Exception as ze:
+                                    contents.append(f"[Archive ZIP: {file_name or 'archive.zip'} - unreadable: {ze}]")
+                        elif (
+                            clean_mime in ("application/x-tar", "application/gzip", "application/x-gzip", "application/x-compressed-tar")
+                            or file_name.lower().endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2"))
+                        ):
+                            doc_file = await _download_media_with_timeout(
+                                client, document.file_id
+                            )
+                            if doc_file:
+                                try:
+                                    with tarfile.open(fileobj=doc_file) as tf:
+                                        members = tf.getmembers()
+                                        lines = [f"[Archive TAR: {file_name or 'archive.tar'}]"]
+                                        lines.append(f"Total files: {len(members)}")
+                                        for m in members[:50]:
+                                            size_kb = m.size / 1024
+                                            lines.append(f"- {m.name} ({size_kb:.1f} KB)")
+                                        if len(members) > 50:
+                                            lines.append(f"... and {len(members) - 50} more files")
+                                        contents.append("\n".join(lines))
+                                except Exception as te:
+                                    contents.append(f"[Archive TAR: {file_name or 'archive.tar'} - unreadable: {te}]")
+                        elif (
+                            clean_mime in ("application/x-bittorrent", "application/x-torrent")
+                            or file_name.lower().endswith(".torrent")
                         ):
                             doc_file = await _download_media_with_timeout(
                                 client, document.file_id
                             )
                             if doc_file:
                                 contents.append(
-                                    BinaryContent(
-                                        data=doc_file.getvalue(),
-                                        media_type=document.mime_type,
-                                    )
+                                    _parse_torrent_info(doc_file.getvalue(), file_name)
                                 )
+                        elif (
+                            clean_mime in app_config.agent_multimodal_inputs
+                            or "document" in app_config.agent_multimodal_inputs
+                            or clean_mime.startswith(("image/", "video/", "audio/"))
+                        ):
+                            doc_file = await _download_media_with_timeout(
+                                client, document.file_id
+                            )
+                            if doc_file:
+                                supported_binary_prefixes = ("image/", "video/", "audio/")
+                                supported_binary_exact = (
+                                    "application/pdf",
+                                    "application/json",
+                                    "application/xml",
+                                    "application/yaml",
+                                    "application/x-yaml",
+                                )
+                                if (
+                                    clean_mime.startswith(supported_binary_prefixes)
+                                    or clean_mime in supported_binary_exact
+                                ):
+                                    contents.append(
+                                        BinaryContent(
+                                            data=doc_file.getvalue(),
+                                            media_type=clean_mime,
+                                        )
+                                    )
+                                else:
+                                    # Fallback for unsupported binary formats (rar, tar, bin, exe, etc.)
+                                    size_kb = len(doc_file.getvalue()) / 1024
+                                    contents.append(
+                                        f"[File: {file_name or 'file'} | Type: {clean_mime} | Size: {size_kb:.1f} KB]"
+                                    )
                 case pyrogram.enums.MessageMediaType.STICKER:
                     sticker = media_message.sticker
                     if (
@@ -381,10 +622,13 @@ async def get_input_prompt(
                     continue
                 seen_msg_ids.add(prev_msg.id)
                 sender_name = "未知用户"
+                sender_id_part = ""
                 if prev_msg.from_user:
                     sender_name = prev_msg.from_user.first_name or "未知用户"
+                    sender_id_part = f"|发送者ID:{prev_msg.from_user.id}"
                 elif prev_msg.sender_chat:
                     sender_name = prev_msg.sender_chat.title or "未知频道"
+                    sender_id_part = f"|发送者ID:{prev_msg.sender_chat.id}"
                 include_media = (
                     not has_reply
                     and closest_media_msg is not None
@@ -393,7 +637,7 @@ async def get_input_prompt(
                 user_prompt.extend(
                     await build_contents_from_message(
                         prev_msg,
-                        f"[群聊消息|发送者:{sender_name}|消息ID:{prev_msg.id}]",
+                        f"[群聊消息|发送者:{sender_name}{sender_id_part}|消息ID:{prev_msg.id}]",
                         include_media=include_media,
                     )
                 )
@@ -406,14 +650,17 @@ async def get_input_prompt(
                 continue
             seen_msg_ids.add(reply_msg.id)
             sender_name = "未知用户"
+            sender_id_part = ""
             if reply_msg.from_user:
                 sender_name = reply_msg.from_user.first_name or "未知用户"
+                sender_id_part = f"|发送者ID:{reply_msg.from_user.id}"
             elif reply_msg.sender_chat:
                 sender_name = reply_msg.sender_chat.title or "未知频道"
+                sender_id_part = f"|发送者ID:{reply_msg.sender_chat.id}"
             user_prompt.extend(
                 await build_contents_from_message(
                     reply_msg,
-                    f"[被引用的消息|发送者:{sender_name}|消息ID:{reply_msg.id}]",
+                    f"[被引用的消息|发送者:{sender_name}{sender_id_part}|消息ID:{reply_msg.id}]",
                     include_media=(idx == last_idx),
                 )
             )
@@ -429,7 +676,8 @@ async def get_input_prompt(
         if sender
         else "未知用户"
     )
-    current_msg_label = f"[当前消息|发送者:{sender_name}|消息ID:{message.id}]"
+    sender_id_str = f"|发送者ID:{sender.id}" if sender and getattr(sender, "id", None) else ""
+    current_msg_label = f"[当前消息|发送者:{sender_name}{sender_id_str}|消息ID:{message.id}]"
     if ctx is None:
         ctx_str = ""
     elif isinstance(ctx, datatype.ContextInfo):

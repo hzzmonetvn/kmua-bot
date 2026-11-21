@@ -188,35 +188,48 @@ async def touch(file_unique_id: str, chat_id: int) -> None:
         await db.commit()
 
 
-async def count(chat_id: int) -> int:
-    """Return the number of stickers stored for a chat."""
+async def count(chat_id: int | None = None) -> int:
+    """Return the number of stickers stored for a chat, or all stickers if chat_id is None."""
     async with _connect() as db:
-        cursor = await db.execute(
-            "SELECT COUNT(*) FROM stickers WHERE chat_id = ?", (chat_id,)
-        )
+        if chat_id is not None:
+            cursor = await db.execute(
+                "SELECT COUNT(*) FROM stickers WHERE chat_id = ?", (chat_id,)
+            )
+        else:
+            cursor = await db.execute("SELECT COUNT(*) FROM stickers")
         row = await cursor.fetchone()
         return row[0] if row else 0
 
 
 async def search(
-    chat_id: int,
+    chat_id: int | None,
     embedding: list[float],
     k: int = 5,
 ) -> list[tuple[str, str, float]]:
     """Return up to k results as (file_id, description, distance)."""
     async with _connect() as db:
         await _lazy_evict(db, chat_id)
-        rows = await db.execute_fetchall(
+        if chat_id is not None:
+            query = """
+                SELECT s.file_id, s.description, e.distance
+                FROM sticker_embeddings e
+                JOIN stickers s ON s.id = e.rowid
+                WHERE e.embedding MATCH ? AND k = ?
+                      AND e.rowid IN (SELECT id FROM stickers WHERE chat_id = ?)
+                ORDER BY e.distance
             """
-            SELECT s.file_id, s.description, e.distance
-            FROM sticker_embeddings e
-            JOIN stickers s ON s.id = e.rowid
-            WHERE e.embedding MATCH ? AND k = ?
-                  AND e.rowid IN (SELECT id FROM stickers WHERE chat_id = ?)
-            ORDER BY e.distance
-            """,
-            (_pack(embedding), k, chat_id),
-        )
+            params = (_pack(embedding), k, chat_id)
+        else:
+            query = """
+                SELECT s.file_id, s.description, e.distance
+                FROM sticker_embeddings e
+                JOIN stickers s ON s.id = e.rowid
+                WHERE e.embedding MATCH ? AND k = ?
+                ORDER BY e.distance
+            """
+            params = (_pack(embedding), k)
+
+        rows = await db.execute_fetchall(query, params)
         result = []
         for i, r in enumerate(rows):
             if i >= k:

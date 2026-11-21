@@ -5,7 +5,7 @@ from powermem import AsyncMemory
 from pydantic import BaseModel, Field
 from pydantic_ai import ModelMessage
 from pyrogram.client import Client as PyrogramClient
-from pyrogram.types import Message
+from pyrogram.types import Message, User
 
 
 class ChatMemoryy(BaseModel):
@@ -134,13 +134,6 @@ class EndTurn(BaseModel):
 
 
 @dataclass
-class AskUserOutput:
-    """Returned when ask_user output function fires — signals runner to stop silently."""
-
-    question: str
-
-
-@dataclass
 class ContextDeps:
     client: PyrogramClient
     user_id: int
@@ -151,6 +144,7 @@ class ContextDeps:
     history: list[ModelMessage] = field(default_factory=list)
     tools_called_this_turn: set[str] = field(default_factory=set)
     guest_replied: bool = False
+    callback_user: User | None = None
 
     @property
     def is_guest_mode(self) -> bool:

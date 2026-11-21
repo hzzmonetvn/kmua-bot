@@ -5,6 +5,7 @@ import pydantic_ai
 import pyrogram
 from pydantic_ai import (
     Agent,
+    UsageLimits,
     UserContent,
 )
 from pydantic_ai.messages import (
@@ -15,6 +16,8 @@ from pydantic_ai.messages import (
     PartStartEvent,
     TextPart,
     TextPartDelta,
+    ThinkingPart,
+    ThinkingPartDelta,
     ToolReturnPart,
     UserPromptPart,
 )
@@ -26,7 +29,7 @@ from waku.config import app_config
 from waku.i18n import i18n
 from waku.logger import logger
 from waku.plugins.agent import datatype, provider, state
-from waku.plugins.agent.datatype import AskUserOutput, EndTurn
+from waku.plugins.agent.datatype import EndTurn
 from waku.plugins.agent.output import StreamingOutput, TypingKeepAlive, reply_output
 from waku.plugins.agent.prompt import check_needs_multimodal
 from waku.plugins.agent.whitelist import is_chat_allowed
@@ -60,6 +63,20 @@ async def set_chat_prompt_override(chat_id: int, prompt: str | None) -> None:
         await memttlcache.delete(key)
     else:
         await memttlcache.set(key, prompt)
+
+
+async def get_chat_effort_override(chat_id: int) -> str | None:
+    """Return the per-chat reasoning effort override, or None if not set."""
+    return await memttlcache.get(state.chat_effort_override_key(chat_id))
+
+
+async def set_chat_effort_override(chat_id: int, effort: str | None) -> None:
+    """Set (or clear, when effort is None) the per-chat reasoning effort override."""
+    key = state.chat_effort_override_key(chat_id)
+    if effort is None:
+        await memttlcache.delete(key)
+    else:
+        await memttlcache.set(key, effort)
 
 
 def _strip_multimodal_history_for_text_model(
@@ -158,20 +175,55 @@ async def _run_agent_impl(
 
     override_name = await get_chat_model_override(chat_id, "main")
     multimodal_override = await get_chat_model_override(chat_id, "multimodal")
-    effective_multimodal = (
-        provider.make_chat_model(multimodal_override)
-        if multimodal_override
-        else multimodal_model
-    )
+
+    effective_multimodal = multimodal_model
+    if multimodal_override:
+        if multimodal_override.strip().lower() in ("default", "reset", "clear", "none"):
+            await set_chat_model_override(chat_id, None, "multimodal")
+        else:
+            try:
+                effective_multimodal = provider.make_chat_model(multimodal_override)
+            except Exception as e:
+                logger.warning(
+                    f"Failed to create multimodal model from override {multimodal_override!r} for chat {chat_id}: {e}. "
+                    "Clearing invalid override and falling back to default multimodal model."
+                )
+                await set_chat_model_override(chat_id, None, "multimodal")
+                effective_multimodal = multimodal_model
+
+    use_model = effective_multimodal if needs_multimodal else model
     if override_name:
-        if needs_multimodal and effective_multimodal:
+        if override_name.strip().lower() in ("default", "reset", "clear", "none"):
+            await set_chat_model_override(chat_id, None, "main")
+        elif needs_multimodal and effective_multimodal:
             use_model = effective_multimodal
         else:
-            use_model = provider.make_chat_model(override_name)
-    else:
-        use_model = effective_multimodal if needs_multimodal else model
+            try:
+                use_model = provider.make_chat_model(override_name)
+            except Exception as e:
+                logger.warning(
+                    f"Failed to create main model from override {override_name!r} for chat {chat_id}: {e}. "
+                    "Clearing invalid override and falling back to default model."
+                )
+                await set_chat_model_override(chat_id, None, "main")
+                use_model = effective_multimodal if needs_multimodal else model
+    is_multimodal_capable = (
+        effective_multimodal is not None
+        and (needs_multimodal or app_config.agent_model == app_config.agent_model_multimodal)
+    )
     model_history = (
-        history if needs_multimodal else _strip_multimodal_history_for_text_model(history)
+        history if is_multimodal_capable else _strip_multimodal_history_for_text_model(history)
+    )
+
+    effective_effort = await get_chat_effort_override(chat_id) or app_config.agent_reasoning_effort
+    model_settings: dict[str, Any] = {}
+    if effective_effort:
+        model_settings["thinking"] = effective_effort
+
+    limits = UsageLimits(
+        request_limit=app_config.agent_request_limit if app_config.agent_request_limit > 0 else None,
+        tool_calls_limit=app_config.agent_tool_calls_limit if app_config.agent_tool_calls_limit > 0 else None,
+        total_tokens_limit=app_config.agent_total_tokens_limit if app_config.agent_total_tokens_limit > 0 else None,
     )
 
     try:
@@ -180,7 +232,10 @@ async def _run_agent_impl(
             await ctx.__aenter__()
         try:
             if app_config.agent_streaming and not is_guest_mode:
-                streaming_output: StreamingOutput | None = None
+                streaming_output: StreamingOutput | None = StreamingOutput(
+                    client, message, deps=deps
+                )
+                await streaming_output.show_thinking_preview()
                 output: Any = None
                 try:
                     async with agi.iter(
@@ -189,6 +244,8 @@ async def _run_agent_impl(
                         user_prompt=user_prompt,
                         message_history=model_history,
                         deps=deps,
+                        model_settings=model_settings if model_settings else None,
+                        usage_limits=limits,
                     ) as agent_run:
                         async for node in agent_run:
                             if Agent.is_model_request_node(node):
@@ -203,6 +260,11 @@ async def _run_agent_impl(
                                                 await streaming_output.append_delta(
                                                     event.part.content
                                                 )
+                                            elif isinstance(event.part, ThinkingPart):
+                                                if streaming_output is not None:
+                                                    await streaming_output.append_thinking_delta(
+                                                        event.part.content
+                                                    )
                                         elif isinstance(event, PartDeltaEvent):
                                             if isinstance(event.delta, TextPartDelta):
                                                 if streaming_output is None:
@@ -212,15 +274,19 @@ async def _run_agent_impl(
                                                 await streaming_output.append_delta(
                                                     event.delta.content_delta
                                                 )
+                                            elif isinstance(event.delta, ThinkingPartDelta):
+                                                if streaming_output is not None:
+                                                    await streaming_output.append_thinking_delta(
+                                                        event.delta.content_delta
+                                                    )
                             elif Agent.is_call_tools_node(node):
                                 has_tool_calls = False
                                 for part in node.model_response.parts:
                                     if part.part_kind == "tool-call":
                                         has_tool_calls = True
-                                        args_str = str(part.args) if part.args else ""
                                         logger.debug(
                                             f"Tool call for user {user_id} in chat {chat_id}: "
-                                            f"{part.tool_name}({args_str})"
+                                            f"{part.tool_name}"
                                         )
                                 if has_tool_calls and streaming_output is not None:
                                     await streaming_output.finalize()
@@ -229,11 +295,9 @@ async def _run_agent_impl(
                                 assert agent_run.result is not None, (
                                     "Agent run ended without result"
                                 )
-                                logger.debug(
-                                    f"Agent run end with result: {agent_run.result.output}"
-                                )
+                                logger.debug("Agent run ended for user %s in chat %s", user_id, chat_id)
                                 output = agent_run.result.output
-                                if isinstance(output, (EndTurn, AskUserOutput)):
+                                if isinstance(output, EndTurn):
                                     if streaming_output is not None:
                                         await streaming_output.abort()
                                 else:
@@ -297,20 +361,20 @@ async def _run_agent_impl(
                     model=use_model,
                     user_prompt=user_prompt,
                     instructions=additional_instructions,
-                    message_history=history,
+                    message_history=model_history,
                     deps=deps,
+                    model_settings=model_settings if model_settings else None,
+                    usage_limits=limits,
                 ) as agent_run:
-                    replied = False
                     full_output_parts: list[str] = []
                     output: Any = None
                     async for node in agent_run:
                         if Agent.is_call_tools_node(node):
                             for part in node.model_response.parts:
                                 if part.part_kind == "tool-call":
-                                    args_str = str(part.args) if part.args else ""
                                     logger.debug(
                                         f"Tool call for user {user_id} in chat {chat_id}: "
-                                        f"{part.tool_name}({args_str})"
+                                        f"{part.tool_name}"
                                     )
                                 elif part.part_kind == "text" and part.content:
                                     # Check if content is final_result before sending
@@ -319,45 +383,31 @@ async def _run_agent_impl(
                                             f"The stupid agent returned 'final_result' as text🤡 for user {user_id}"
                                         )
                                     else:
-                                        if not is_guest_mode:
-                                            await reply_output(
-                                                client, message, part.content
-                                            )
                                         full_output_parts.append(part.content)
-                                        replied = True
                         elif Agent.is_model_request_node(node):
                             for part in node.request.parts:
                                 if part.part_kind == "tool-return":
-                                    content = part.content
-                                    if isinstance(
-                                        part.content, MULTI_MODAL_CONTENT_TYPES
-                                    ):
-                                        content = "[MULTI_MODAL]"
                                     logger.trace(
-                                        f"Tool {part.tool_name} returned for user {user_id} in chat {chat_id}: {content}"
+                                        f"Tool {part.tool_name} returned for user {user_id} in chat {chat_id}"
                                     )
                         elif Agent.is_end_node(node):
                             assert agent_run.result is not None, (
                                 "Agent run ended without result"
                             )
-                            logger.debug(
-                                f"Agent run end with result: {agent_run.result.output}"
-                            )
+                            logger.debug("Agent run ended for user %s in chat %s", user_id, chat_id)
                             output = agent_run.result.output
                             if isinstance(output, str) and "final_result" in output:
                                 logger.warning(
                                     f"The stupid agent returned 'final_result' as text🤡 for user {user_id}"
                                 )
-                            elif isinstance(output, (EndTurn, AskUserOutput)):
+                            elif isinstance(output, EndTurn):
                                 logger.debug(
-                                    f"Agent returned {type(output).__name__} for user {user_id}"
+                                    f"Agent returned EndTurn for user {user_id}"
                                 )
-                            elif not replied and output:
-                                if not is_guest_mode:
-                                    await reply_output(client, message, output)
-                                full_output_parts.append(output)
-                            # In guest mode, send a single collected reply at the end
-                            if is_guest_mode and full_output_parts:
+                            elif output:
+                                # The final result supersedes intermediate tool narration.
+                                full_output_parts = [output]
+                            if full_output_parts:
                                 full_text = "\n".join(full_output_parts)
                                 await reply_output(client, message, full_text, deps=deps)
                     # Save full output for follow-up detection
@@ -389,6 +439,12 @@ async def _run_agent_impl(
         finally:
             if ctx is not None:
                 await ctx.__aexit__(None, None, None)
+    except pydantic_ai.exceptions.UsageLimitExceeded:
+        text = "Đã chạm giới hạn request, công cụ hoặc token cho lượt này. Hãy thử lại với yêu cầu ngắn hơn."
+        if is_guest_mode:
+            await reply_output(client, message, text, deps=deps)
+        else:
+            await message.reply_text(text)
     except TypeError as e:
         # https://github.com/pydantic/pydantic-ai/issues/527
         # https://github.com/pydantic/pydantic-ai/issues/1813
@@ -476,6 +532,14 @@ async def run_agent(
         logger.warning(
             "agent_run_timeout must be greater than zero; using the safe 180s fallback"
         )
+    cooldown = app_config.agent_user_cooldown_seconds
+    if cooldown > 0 and not deps.is_guest_mode:
+        cooldown_key = f"agent_turn_cooldown:{chat_id}:{user_id}"
+        try:
+            await memttlcache.cache.add(cooldown_key, True, ttl=cooldown)
+        except ValueError:
+            await message.reply_text("Bạn đang gửi yêu cầu quá nhanh. Vui lòng thử lại sau vài giây.")
+            return
     coro = _run_agent_impl(
         agi=agi,
         client=client,

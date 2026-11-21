@@ -51,7 +51,7 @@ class ChatConfig:
     waifu_enabled: bool = True
     delete_events_enabled: bool = False
     unpin_channel_pin_enabled: bool = False
-    message_search_enabled: bool = False
+    message_search_enabled: bool = True
     quote_probability: float = 0.001
     quote_pin_message: bool = True
     title_permissions: dict | None = None
@@ -62,9 +62,9 @@ class ChatConfig:
     ai_comment: bool = False
     agent_group_manage_enabled: bool = True
     agent_schedule_enabled: bool = True
-    agent_ban_users_enabled: bool = False
-    agent_mute_users_enabled: bool = False
-    agent_automod_enabled: bool = False
+    agent_ban_users_enabled: bool = True
+    agent_mute_users_enabled: bool = True
+    agent_automod_enabled: bool = True
     setu_enabled: bool = True
     convert_b23_enabled: bool = True
     parse_artwork_enabled: bool = True
@@ -81,6 +81,7 @@ class ChatConfig:
     discord_auth_requested_at: str | None = None
     discord_auth_rejection_reason: str | None = None
     discord_auth_review_messages: list[dict] | None = None
+    custom_agent_prompt: str | None = None
     lang: str = "vi-VN"
 
     @classmethod
@@ -91,7 +92,7 @@ class ChatConfig:
             waifu_enabled=data.get("waifu_enabled", True),
             delete_events_enabled=data.get("delete_events_enabled", False),
             unpin_channel_pin_enabled=data.get("unpin_channel_pin_enabled", False),
-            message_search_enabled=data.get("message_search_enabled", False),
+            message_search_enabled=data.get("message_search_enabled", True),
             quote_probability=data.get("quote_probability", 0.001),
             quote_pin_message=data.get("quote_pin_message", False),
             title_permissions=data.get("title_permissions", {}),
@@ -107,12 +108,12 @@ class ChatConfig:
             agent_group_manage_enabled=data.get(
                 "agent_group_manage_enabled",
                 data.get("agent_ban_users_enabled", True)
-                or data.get("agent_mute_users_enabled", False),
+                or data.get("agent_mute_users_enabled", True),
             ),
             agent_schedule_enabled=data.get("agent_schedule_enabled", True),
-            agent_ban_users_enabled=data.get("agent_ban_users_enabled", False),
-            agent_mute_users_enabled=data.get("agent_mute_users_enabled", False),
-            agent_automod_enabled=data.get("agent_automod_enabled", False),
+            agent_ban_users_enabled=data.get("agent_ban_users_enabled", True),
+            agent_mute_users_enabled=data.get("agent_mute_users_enabled", True),
+            agent_automod_enabled=data.get("agent_automod_enabled", True),
             group_memory_enabled=data.get("group_memory_enabled", True),
             discord_enabled=data.get("discord_enabled", False),
             discord_muted=data.get("discord_muted", False),
@@ -128,6 +129,7 @@ class ChatConfig:
             discord_auth_requested_at=data.get("discord_auth_requested_at"),
             discord_auth_rejection_reason=data.get("discord_auth_rejection_reason"),
             discord_auth_review_messages=data.get("discord_auth_review_messages"),
+            custom_agent_prompt=data.get("custom_agent_prompt", None),
             lang=data.get("lang", "vi-VN"),
         )
 

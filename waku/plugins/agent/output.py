@@ -4,12 +4,14 @@ import secrets
 import re
 from datetime import datetime
 
+import aiohttp
 import pyrogram
 import pyrogram.errors
 from pyrogram import raw
 from pyrogram.client import Client as PyrogramClient
 
 from waku.common.memory_store import memttlcache
+from waku.config import app_config
 from waku.logger import logger
 from waku.plugins.agent import datatype, state
 from waku.plugins.agent.guest_mode import answer_guest_query
@@ -106,17 +108,14 @@ async def reply_output(
                 last_reply_msg = await send_rich_reply(
                     client, message, raw_chunk
                 )
-                await asyncio.sleep(random.uniform(0.3, 1.2) + len(raw_chunk) / 1000)
         else:
             chunks = [part for chunk in chunks for part in _split_text_for_telegram(chunk)]
             for chunk in chunks:
                 # 如果只有分隔符, 则跳过
                 if _is_markdown_separator_only_chunk(chunk):
                     continue
-                await message.reply_chat_action(pyrogram.enums.ChatAction.TYPING)
                 reply_msg = await send_rich_reply(client, message, chunk)
                 last_reply_msg = reply_msg
-                await asyncio.sleep(random.uniform(0.721, 3.9) + len(chunk) / 600)
         if (
             last_reply_msg
             and is_group_chat
@@ -157,26 +156,69 @@ class OfficialRichDraftStreamer:
         self.client = client
         self.message = message
         self.current_text = ""
-        self.random_id = secrets.randbits(63)
+        self.is_thinking = True
+        self.random_id = secrets.randbelow(2147483647 - 1) + 1
         self._task: asyncio.Task | None = None
         self._stop = False
         self.supported: bool | None = None
 
+    def _get_draft_markdown(self) -> str:
+        text = self.current_text.strip()
+        if not text or text == "Thinking..." or self.is_thinking:
+            return "<tg-thinking>Thinking...</tg-thinking>"
+        return f"<tg-thinking>Thinking...</tg-thinking>\n\n{text[:TELEGRAM_RICH_MESSAGE_LENGTH - 100]}"
+
     async def _send_draft(self) -> bool:
         chat = self.message.chat
-        if chat is None or not self.current_text.strip():
+        if chat is None:
             return False
         business_connection_id = getattr(self.message, "business_connection_id", None)
         peer_key = (business_connection_id, chat.id)
         if peer_key in _OFFICIAL_DRAFT_UNSUPPORTED_PEERS:
             self.supported = False
             return False
+
+        content = self._get_draft_markdown()
+
+        # 1. Try Telegram Bot API sendRichMessageDraft (provides can_stop=True for the stop button)
+        if not business_connection_id and app_config.token:
+            try:
+                url = f"https://api.telegram.org/bot{app_config.token}/sendRichMessageDraft"
+                payload = {
+                    "chat_id": chat.id,
+                    "draft_id": self.random_id,
+                    "rich_message": {"markdown": content},
+                    "can_stop": True,
+                }
+                thread_id = getattr(self.message, "message_thread_id", None)
+                if thread_id:
+                    payload["message_thread_id"] = thread_id
+                async with aiohttp.ClientSession() as session:
+                    async with session.post(
+                        url,
+                        json=payload,
+                        timeout=aiohttp.ClientTimeout(total=2.5),
+                    ) as resp:
+                        if resp.status == 200:
+                            self.supported = True
+                            return True
+                        elif resp.status == 400:
+                            data = await resp.json()
+                            desc = data.get("description", "")
+                            if "TEXTDRAFT_PEER_INVALID" in desc:
+                                _OFFICIAL_DRAFT_UNSUPPORTED_PEERS.add(peer_key)
+                                self.supported = False
+                                return False
+            except Exception as e:
+                logger.debug(f"Bot API sendRichMessageDraft error: {e}")
+
+        # 2. Fallback to MTProto InputSendMessageRichMessageDraftAction
         try:
             peer = await self.client.resolve_peer(chat.id)
             action = raw.types.InputSendMessageRichMessageDraftAction(
                 random_id=self.random_id,
                 rich_message=raw.types.InputRichMessageMarkdown(
-                    markdown=self.current_text[:TELEGRAM_RICH_MESSAGE_LENGTH]
+                    markdown=content[:TELEGRAM_RICH_MESSAGE_LENGTH]
                 ),
             )
             await self.client.invoke(
@@ -215,6 +257,9 @@ class OfficialRichDraftStreamer:
 
     def update(self, text: str) -> None:
         self.current_text = text
+
+    def set_thinking(self, is_thinking: bool) -> None:
+        self.is_thinking = is_thinking
 
     async def stop(self) -> None:
         self._stop = True
@@ -331,6 +376,22 @@ class StreamingOutput:
         self.official_draft = OfficialRichDraftStreamer(client, message)
         self._legacy_preview_started = False
 
+    async def show_thinking_preview(self, text: str = "Thinking..."):
+        """Best-effort initial thinking preview before any model delta arrives."""
+        if self.is_guest or self._legacy_preview_started or self.reply_message is not None:
+            return
+        self.official_draft.set_thinking(True)
+        self.official_draft.update(text)
+        await self.official_draft.start()
+
+    async def append_thinking_delta(self, delta: str):
+        """Handle thinking/reasoning delta from model."""
+        if not delta:
+            return
+        self.official_draft.set_thinking(True)
+        if self.reply_message is None and not self._legacy_preview_started:
+            await self.official_draft.start()
+
     def _is_within_limits(self) -> bool:
         current_time = asyncio.get_event_loop().time()
         if self.start_time == 0.0:
@@ -378,11 +439,12 @@ class StreamingOutput:
 
     async def _send_new_message(self, text: str) -> bool:
         plain, entities = convert_md(text)
-        if not plain.strip():
+        preview_text = plain[: self.MAX_PREVIEW_LENGTH]
+        if not preview_text.strip():
             return False
         try:
             self.reply_message = await self.message.reply_text(
-                plain[: self.MAX_PREVIEW_LENGTH],
+                preview_text,
                 entities=entities if len(plain) <= self.MAX_PREVIEW_LENGTH else None,
             )
             if self.reply_message is not None:
@@ -390,8 +452,8 @@ class StreamingOutput:
                     self.message, "business_connection_id", None
                 )
         except Exception as e:
-            logger.error(f"Send failed in streaming: {e}")
-            raise
+            logger.warning(f"Send preview failed in streaming: {e}")
+            return False
         self._last_sent_text = text
         self.last_edit_time = asyncio.get_event_loop().time()
         self.edit_count += 1
@@ -425,6 +487,7 @@ class StreamingOutput:
         if self.start_time == 0.0 and self.current_text.strip():
             self.start_time = asyncio.get_event_loop().time()
             self._stop = False
+        self.official_draft.set_thinking(False)
         self.official_draft.update(self.current_text)
         if self.reply_message is None and not self._legacy_preview_started:
             if await self.official_draft.start():
@@ -442,7 +505,10 @@ class StreamingOutput:
                 await answer_guest_query(self.client, self.message, self.current_text, deps=self.deps)
             return
         if self._start_task and not self._start_task.done():
-            await self._start_task
+            try:
+                await self._start_task
+            except Exception as e:
+                logger.warning(f"Streaming preview start task error: {e}")
         if self._edit_task and not self._edit_task.done():
             self._edit_task.cancel()
             try:

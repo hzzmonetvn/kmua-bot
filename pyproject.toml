@@ -26,12 +26,14 @@ dependencies = [
     "httpx>=0.28.1",
     "kurigram>=2.2.24",
     "loguru>=0.7.3",
+    "munch>=4.0.0",
     "openai>=2.16.0",
     "orjson>=3.10.18",
     "pillow>=11.2.1",
     "pilmoji>=2.0.4",
     "powermem>=1.0.0",
     "pyasn1>=0.6.3",
+    "pycryptodome>=3.20.0",
     "pydantic>=2.11.4",
     "pydantic-ai>=1.7.0",
     "pydantic-settings>=2.14.2",
@@ -55,6 +57,7 @@ dependencies = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 asyncio_mode = "auto"
 
 [tool.ruff.lint]

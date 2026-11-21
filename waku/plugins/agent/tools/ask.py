@@ -1,4 +1,5 @@
 ﻿import dataclasses
+import time
 
 import pyrogram
 from pydantic_ai import ModelRetry, RunContext
@@ -14,14 +15,17 @@ from .. import datatype
 from ..whitelist import is_chat_allowed
 
 _ASK_STATE_KEY_PREFIX = "agent_ask_state:"
+_ASK_TTL_SECONDS = 300
 
 
 @dataclasses.dataclass
 class AskState:
-    """Minimal state for a pending ask — just the question and options."""
+    """Pending question and the bot message that owns its buttons."""
 
     options: list[str]
     question: str
+    message_id: int
+    created_at: float
 
 
 def _state_key(chat_id: int, user_id: int) -> str:
@@ -36,15 +40,15 @@ async def clear_ask_state(chat_id: int, user_id: int) -> None:
     await memstore.delete(_state_key(chat_id, user_id))
 
 
-async def ask_user(
+async def send_inline_buttons(
     ctx: RunContext[datatype.ContextDeps],
     question: str,
     options: list[str],
-) -> datatype.AskUserOutput:
-    """Ask the user a question and wait for their answer.
+) -> str:
+    """Send Telegram inline buttons under a question; wait for the selected answer.
 
-    Use this tool to clarify ambiguous requests, collect preferences, or let the
-    user choose between implementation options before proceeding.
+    Use this tool when asked for buttons under a message or for a choice.
+    Do not use a poll instead of inline buttons. Each button resumes the conversation.
 
     Args:
         question: The question to present to the user.
@@ -75,7 +79,7 @@ async def ask_user(
     ]
 
     try:
-        await ctx.deps.client.send_message(
+        sent = await ctx.deps.client.send_message(
             chat_id=chat_id,
             text=question,
             reply_markup=pyrogram.types.InlineKeyboardMarkup(rows),
@@ -84,15 +88,17 @@ async def ask_user(
             ),
         )
     except Exception as e:
-        logger.error(f"ask_user: failed to send question: {e.__class__.__name__}: {e}")
+        logger.error(f"send_inline_buttons: failed to send question: {e.__class__.__name__}: {e}")
         raise ModelRetry(f"Failed to send question: {e.__class__.__name__}")
 
+    if sent.chat is None or sent.chat.id != chat_id or sent.id is None:
+        raise ModelRetry("Could not verify the inline-button message.")
     await memstore.set(
         _state_key(chat_id, user_id),
-        AskState(options=list(options), question=question),
+        AskState(options=list(options), question=question, message_id=sent.id, created_at=time.monotonic()),
     )
 
-    return datatype.AskUserOutput(question=question)
+    return "Đã gửi nút inline dưới tin nhắn. Đợi người dùng bấm chọn; không gửi poll thay thế."
 
 
 # Callback to trigger a new agent run — set by agent.py at init time.
@@ -123,28 +129,36 @@ async def _on_ask_answer(client: Client, callback_query: CallbackQuery) -> None:
         return
     caller_id = callback_query.from_user.id if callback_query.from_user else None
     if caller_id != expected_user_id:
-        await callback_query.answer("这不是你的问题哦", show_alert=True)
+        await callback_query.answer("Nút này không dành cho bạn.", show_alert=True)
         return
 
     ask_state = await get_ask_state(expected_chat_id, expected_user_id)
-    if ask_state is None:
-        await callback_query.answer("这条回答已经过期了哦", show_alert=True)
+    msg = callback_query.message
+    if (
+        ask_state is None
+        or msg is None
+        or msg.chat is None
+        or msg.chat.id != expected_chat_id
+        or msg.id != ask_state.message_id
+        or msg.from_user is None
+        or not msg.from_user.is_bot
+        or msg.sender_chat is not None
+        or ask_state.created_at + _ASK_TTL_SECONDS <= time.monotonic()
+    ):
+        await callback_query.answer("Câu hỏi đã hết hạn hoặc không hợp lệ.", show_alert=True)
         return
 
     try:
         opt_index = int(opt_id_str)
+        if opt_index < 0:
+            raise ValueError("Invalid option index")
         answer = ask_state.options[opt_index]
     except (ValueError, IndexError):
-        await callback_query.answer("无效的选项", show_alert=True)
+        await callback_query.answer("Lựa chọn không hợp lệ.", show_alert=True)
         return
 
     await clear_ask_state(expected_chat_id, expected_user_id)
     await callback_query.answer()
-
-    msg = callback_query.message
-    if msg is None:
-        logger.error("ask_answer: callback_query.message is None")
-        return
 
     # Update keyboard to show selected option
     try:
@@ -186,18 +200,19 @@ async def _on_ask_answer(client: Client, callback_query: CallbackQuery) -> None:
     if not user_data:
         return
 
-    answer_prompt = f"用户对问题「{ask_state.question}」的回答是: {answer}"
+    answer_prompt = f"Người dùng đã chọn '{answer}' cho câu hỏi '{ask_state.question}'."
     await _run_agent_for_ask(
         client=client,
         message=msg,
         user_id=expected_user_id,
         chat_id=expected_chat_id,
         user_prompt=answer_prompt,
+        caller=callback_query.from_user,
     )
 
 
 __all__ = [
-    "ask_user",
+    "send_inline_buttons",
     "AskState",
     "get_ask_state",
     "clear_ask_state",

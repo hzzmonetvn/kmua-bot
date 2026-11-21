@@ -1,17 +1,9 @@
 ﻿import pyrogram.types
-from pydantic import BaseModel
 from pydantic_ai import ModelRetry, RunContext
 
-from waku import database
+from waku import common, database
 from waku.logger import logger
-from waku.plugins.agent import datatype
-
-
-class ChatJoke(BaseModel):
-    content: str
-    sender_id: int
-    sender_name: str
-    created_at: str
+from waku.plugins.agent import datatype, state
 
 
 async def send_chat_quote(ctx: RunContext[datatype.ContextDeps], query: str) -> str:
@@ -137,3 +129,51 @@ async def update_group_memory(
             f"{e.__class__.__name__}: {e}"
         )
         raise ModelRetry(f"Failed to store memory: {e.__class__.__name__}: {e}")
+
+
+async def clear_conversation(ctx: RunContext[datatype.ContextDeps]) -> str:
+    """Clear conversation history with the agent for the current chat/user.
+
+    Use this when the user asks to clear, reset, forget, or wipe the conversation history.
+
+    Returns:
+        Confirmation message.
+    """
+    key = state.history_key(ctx.deps.chat_id, ctx.deps.user_id)
+    await common.memttlcache.delete(key)
+    ctx.deps.history.clear()
+    return "Conversation history has been cleared successfully."
+
+
+async def compact_conversation(ctx: RunContext[datatype.ContextDeps]) -> str:
+    """Compact/compress the current conversation history to save tokens and context window.
+
+    Use this when the user asks to compact, compress, or condense the conversation history.
+
+    Returns:
+        Summary of the compaction result.
+    """
+    from waku.plugins.agent.agent import _get_history_compressor
+    from waku.plugins.agent.history import estimate_tokens
+
+    key = state.history_key(ctx.deps.chat_id, ctx.deps.user_id)
+    history = await common.memttlcache.get(key, [])
+    if not history:
+        return "Conversation history is currently empty; nothing to compact."
+
+    compressor = _get_history_compressor()
+    tokens_before = estimate_tokens(history)
+    result = await compressor.compress(history)
+    if result.was_compressed:
+        await common.memttlcache.set(key, result.messages)
+        ctx.deps.history.clear()
+        ctx.deps.history.extend(result.messages)
+        tokens_after = estimate_tokens(result.messages)
+        return (
+            f"Conversation compacted successfully: {result.original_count} messages (~{tokens_before} tokens) "
+            f"reduced to {result.compressed_count} messages (~{tokens_after} tokens)."
+        )
+    return (
+        f"Conversation history does not need compaction yet "
+        f"({len(history)} messages, ~{tokens_before} tokens)."
+    )

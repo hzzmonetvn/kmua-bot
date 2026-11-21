@@ -69,6 +69,15 @@ class _AppConfig(pydantic.BaseModel):
     discord_channel_allowlist: list[int] = []
     discord_admin_users: list[int] = []
 
+    # Zalo bot deployment settings. Runtime tuning lives in waku.zalobot.
+    zalo_enabled: bool = False
+    zalo_imei: str = ""
+    zalo_cookie: str = ""
+    zalo_user_agent: str | None = None
+    zalo_keywords: list[str] | None = None
+    zalo_group_allowlist: list[str] = []
+    zalo_admin_users: list[str] = []
+
     # external services
     redis: bool = False
     redis_endpoint: str = "localhost"
@@ -144,8 +153,8 @@ class _AppConfig(pydantic.BaseModel):
     agent_model_small: str | None = None
     agent_struct_model: str | None = None
     agent_messages_threshold: int = 20
-    agent_context_window_tokens: int = 0
-    agent_context_compress_ratio: float = 0.8
+    agent_context_window_tokens: int = 400000
+    agent_context_compress_ratio: float = 1.0
     # Layered compression: number of recent messages to keep fully intact
     agent_compression_recent_keep: int = 6
     # Whether to compress tool return content (truncates long outputs)
@@ -153,17 +162,24 @@ class _AppConfig(pydantic.BaseModel):
     # Max length for compressed tool return content
     agent_compression_tool_return_max_length: int = 200
     agent_multimodal: bool = True
-    agent_streaming: bool = True
+    agent_streaming: bool = False
+    agent_reasoning_effort: str | None = None  # "low", "medium", "high", "max" or None
+    agent_omniroute_api_url: str = "https://api.hzzmonet.io.vn"
+    agent_omniroute_token: str = ""
+    agent_upload_dir: Path = Path("/waku/data/agent-exports")
     agent_multimodal_inputs: list[str] = [
         "photo",
-        # "video",
-        # "application/pdf",
+        "video",
+        "audio",
+        "animation",
+        "document",
     ]
     # Max multimodal items (images/video/binary) across user_prompt + history sent to model.
     # Oldest history items are stripped first when the total exceeds this limit.
     # 0 = no limit.
     agent_multimodal_max_items: int = 4
     agent_extra_tools: list[str] = ["websearch", "webfetch"]
+    agent_mcp_servers: dict[str, dict[str, Any]] = {}
     # crawl4ai API server for JS-rendered pages (e.g. docker run crawl4ai)
     # if not set, js=True requests will return an error
     agent_crawl_api_url: str | None = None
@@ -173,6 +189,10 @@ class _AppConfig(pydantic.BaseModel):
     # This must be non-zero in production so a stuck provider/tool cannot keep
     # the per-user busy flag and Telegram typing status alive forever.
     agent_run_timeout: int = 180
+    agent_request_limit: int = 12
+    agent_tool_calls_limit: int = 20
+    agent_total_tokens_limit: int = 120000
+    agent_user_cooldown_seconds: int = 3
     # Agent model helper call timeouts (seconds) - 0 means no timeout
     agent_model_timeout: int = 0  # Main model timeout (0 = no timeout)
     agent_small_model_timeout: int = 10  # Small model timeout for quick tasks

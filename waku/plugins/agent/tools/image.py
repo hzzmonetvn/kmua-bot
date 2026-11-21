@@ -1,7 +1,9 @@
 ﻿import asyncio
+import base64
 from dataclasses import dataclass
 from io import BytesIO
 
+import aiohttp
 import pyrogram
 from pydantic_ai import ModelRetry, RunContext, ToolReturn
 from pydantic_ai.messages import BinaryContent, ModelRequest, UserPromptPart
@@ -13,6 +15,7 @@ from waku.logger import logger
 from waku.services import image_gen
 
 from .. import datatype, state
+from .control import _omniroute_provider, _verified_owner
 
 
 async def _download_with_timeout(
@@ -91,6 +94,7 @@ async def generate_image(
     ctx: RunContext[datatype.ContextDeps],
     prompt: str,
     size: str = "1024x1024",
+    model: str = "antigravity/gemini-3.1-flash-image",
 ) -> ToolReturn:
     """Generate an image from a text description and send it to the chat.
 
@@ -101,17 +105,9 @@ async def generate_image(
     Args:
         prompt: Detailed description of the image to generate. Be as specific and
             descriptive as possible about subject, style, colors, composition, etc.
-        size: Image dimensions. Supported values depend on the model; common options
-            are "1024x1024", "1792x1024", "1024x1792". Defaults to "1024x1024".
+        size: Image dimensions. Common options are "512x512", "1024x1024", "1792x1024". Defaults to "1024x1024".
+        model: Image generation model ID (e.g. 'antigravity/gemini-3.1-flash-image').
     """
-    if not image_gen.image_gen_client:
-        return ToolReturn(
-            return_value=ImageOperationResult(
-                success=False, message="Image generation service is not configured."
-            )
-        )
-    gen_client = image_gen.image_gen_client
-
     if not prompt or not prompt.strip():
         raise ModelRetry("A non-empty prompt is required to generate an image.")
     if ctx.deps.message is None or ctx.deps.chat_id is None:
@@ -120,20 +116,92 @@ async def generate_image(
                 success=False, message="Current message context is unavailable."
             )
         )
+
+    if (
+        image_gen.image_gen_client and _omniroute_provider(app_config.agent_image_gen_model)
+        or not image_gen.image_gen_client and app_config.agent_omniroute_api_url
+    ) and not _verified_owner(ctx):
+        raise ModelRetry("Only the bot owner can access OmniRoute image generation.")
+
     await ctx.deps.client.send_chat_action(
         chat_id=ctx.deps.chat_id,
         action=pyrogram.enums.chat_action.ChatAction.UPLOAD_PHOTO,
     )
-    result = await gen_client.generate(prompt=prompt, size=size)
-    if not result.success or not result.data:
-        raise ModelRetry(f"Image generation failed: {result.error}")
+
+    image_bytes: bytes | None = None
+    revised_prompt: str | None = None
+
+    if image_gen.image_gen_client:
+        gen_client = image_gen.image_gen_client
+        result = await gen_client.generate(prompt=prompt, size=size)
+        if not result.success or not result.data:
+            raise ModelRetry(f"Image generation failed: {result.error}")
+        image_bytes = result.data
+        revised_prompt = result.revised_prompt
+    elif app_config.agent_omniroute_api_url:
+        url = f"{app_config.agent_omniroute_api_url.rstrip('/')}/api/v1/images/generations"
+        headers = {"User-Agent": "Mozilla/5.0", "Content-Type": "application/json"}
+        if app_config.agent_omniroute_token:
+            headers["Authorization"] = f"Bearer {app_config.agent_omniroute_token}"
+        payload = {
+            "prompt": prompt,
+            "model": model,
+            "n": 1,
+            "size": size,
+        }
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    url,
+                    json=payload,
+                    headers=headers,
+                    timeout=aiohttp.ClientTimeout(total=45),
+                ) as resp:
+                    if resp.status != 200:
+                        err_txt = await resp.text()
+                        raise ModelRetry(
+                            f"Image generation API error (HTTP {resp.status}): {err_txt[:200]}"
+                        )
+                    data = await resp.json()
+                    items = data.get("data", [])
+                    if not items:
+                        raise ModelRetry("No image returned from generation service.")
+                    item = items[0]
+                    if item.get("b64_json"):
+                        image_bytes = base64.b64decode(item["b64_json"])
+                    elif item.get("url"):
+                        from .media import _fetch_url_data
+
+                        image_bytes, _ = await _fetch_url_data(
+                            item["url"], timeout_secs=30, media_type="photo"
+                        )
+                    revised_prompt = item.get("revised_prompt")
+        except Exception as e:
+            if isinstance(e, ModelRetry):
+                raise
+            logger.error(f"OmniRoute image generation error: {e}")
+            raise ModelRetry(f"Image generation failed: {e}")
+    else:
+        return ToolReturn(
+            return_value=ImageOperationResult(
+                success=False, message="Image generation service is not configured."
+            )
+        )
+
+    if not image_bytes:
+        raise ModelRetry("Failed to obtain image data from generation service.")
+
     try:
+        reply_params = (
+            pyrogram.types.ReplyParameters(message_id=ctx.deps.message.id)
+            if ctx.deps.message and ctx.deps.message.id
+            else None
+        )
         await ctx.deps.client.send_photo(
             chat_id=ctx.deps.chat_id,
-            photo=BytesIO(result.data),
-            reply_parameters=pyrogram.types.ReplyParameters(
-                message_id=ctx.deps.message.id,
-            ),
+            photo=BytesIO(image_bytes),
+            caption=f"Prompt: {prompt[:100]}" if len(prompt) <= 100 else None,
+            reply_parameters=reply_params,
         )
     except Exception as e:
         logger.error(f"Failed to send generated image: {e.__class__.__name__}: {e}")
@@ -143,11 +211,12 @@ async def generate_image(
                 message=f"Image was generated but could not be sent: {e.__class__.__name__}",
             )
         )
+
     return ToolReturn(
         return_value="Image generated successfully.",
         content=[
             f"Generated image based on prompt: {prompt!r}",
-            BinaryContent(data=result.data, media_type="image/png"),
+            BinaryContent(data=image_bytes, media_type="image/jpeg"),
         ],
     )
 
@@ -164,6 +233,10 @@ async def edit_image(
     Args:
         prompt: Detailed description of what changes to make to the image.
     """
+    if image_gen.image_edit_client and _omniroute_provider(
+        app_config.agent_image_edit_model or app_config.agent_image_gen_model
+    ) and not _verified_owner(ctx):
+        raise ModelRetry("Only the bot owner can access OmniRoute image editing.")
     if not image_gen.image_edit_client:
         return ToolReturn(
             return_value=ImageOperationResult(

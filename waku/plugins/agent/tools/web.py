@@ -364,6 +364,10 @@ async def webfetch(ctx: RunContext[datatype.ContextDeps], url: str) -> WebFetchR
     Args:
         url: Full URL to fetch (http:// or https://).
     """
+    from .control import _verified_owner
+
+    if not _verified_owner(ctx):
+        raise ModelRetry("Only the bot owner can fetch arbitrary web URLs.")
     if not url.startswith(("http://", "https://")):
         raise ModelRetry("URL must start with http:// or https://")
 

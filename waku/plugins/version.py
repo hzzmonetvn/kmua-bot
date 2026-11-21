@@ -4,6 +4,7 @@ import html
 import json
 import os
 import re
+import time
 import tomllib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -17,6 +18,7 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from waku import database
 from waku.config import app_config, reload_config
+from waku.enums import ChatID
 from waku.logger import logger
 from waku.version import runtime_info_telegram_text
 
@@ -53,6 +55,8 @@ _PENDING_EDITS: dict[int, "PendingEdit"] = {}
 _SESSIONS: dict[int, "ConfigSession"] = {}
 _DIRTY_KEYS: dict[int, set[str]] = {}
 _PENDING_PROVIDER_DELETES: dict[int, "PendingProviderDelete"] = {}
+_CONFIG_CONFIRM_TTL_SECONDS = 300
+_CONFIG_CONFIRMATIONS: dict[tuple[int, int], tuple[int, float]] = {}
 
 
 _CONFIG_UI_TEXT = {
@@ -118,6 +122,7 @@ class ConfigSession:
     groups: dict[str, str] = field(default_factory=dict)
     keys: dict[str, str] = field(default_factory=dict)
     providers: dict[str, str] = field(default_factory=dict)
+    message_key: tuple[int, int] | None = None
 
 
 @dataclass
@@ -135,8 +140,8 @@ class PendingEdit:
 @dataclass
 class PendingProviderDelete:
     provider: str
-    message_id: int
-
+    message_key: tuple[int, int]
+    created_at: float
 
 
 def _session(user_id: int) -> ConfigSession:
@@ -655,7 +660,7 @@ def _add_provider(provider: str) -> None:
 
 
 async def _is_admin(user: pyrogram.types.User | None) -> bool:
-    if user is None:
+    if user is None or user.is_bot or user.id in {ChatID.ANONYMOUS_ADMIN, ChatID.FAKE_CHANNEL}:
         return False
     if user.id in app_config.owners:
         return True
@@ -683,6 +688,11 @@ async def _exit_after_reload(user_id: int) -> None:
 
 
 async def _run_reload(message: pyrogram.types.Message, owner_id: int) -> None:
+    from waku.plugins.reload import _restart_supported
+
+    if not _restart_supported():
+        await _edit_menu(message, "<b>❌ Waku Reload</b>\n\nRestart cần supervisor.", _root_markup(owner_id))
+        return
     success, msg, changed = reload_config()
     if not success:
         await _edit_menu(message, f"<b>❌ Waku Reload</b>\n\n<code>{html.escape(msg)}</code>", _root_markup(owner_id))
@@ -748,6 +758,15 @@ def _reload_confirm_text(owner_id: int) -> str:
     ])
 
 
+def _consume_reload_confirmation(message: pyrogram.types.Message, owner_id: int) -> bool:
+    pending = _CONFIG_CONFIRMATIONS.pop((message.chat.id, message.id), None)
+    return bool(
+        pending
+        and pending[0] == owner_id
+        and pending[1] + _CONFIG_CONFIRM_TTL_SECONDS > time.monotonic()
+    )
+
+
 async def _expire_edit(user_id: int) -> None:
     await asyncio.sleep(_EDIT_TIMEOUT_SECONDS)
     pending = _PENDING_EDITS.pop(user_id, None)
@@ -758,11 +777,34 @@ async def _expire_edit(user_id: int) -> None:
 @pyrogram.Client.on_message(pyrogram.filters.command("config") & pyrogram.filters.private, group=0)
 async def config_command(client: pyrogram.Client, message: pyrogram.types.Message):
     user = message.from_user
-    if not await _is_admin(user):
+    if message.sender_chat is not None or not await _is_admin(user):
         await message.reply_text("Permission denied", quote=True)
         return
-    _SESSIONS[user.id] = ConfigSession()
-    await message.reply_text(runtime_info_telegram_text(), reply_markup=_root_markup(user.id), parse_mode=ParseMode.HTML, disable_web_page_preview=True, quote=True)
+    reply = await message.reply_text(runtime_info_telegram_text(), reply_markup=_root_markup(user.id), parse_mode=ParseMode.HTML, disable_web_page_preview=True, quote=True)
+    _SESSIONS[user.id] = ConfigSession(message_key=(reply.chat.id, reply.id))
+    _PENDING_PROVIDER_DELETES.pop(user.id, None)
+
+
+def _valid_callback_parts(parts: list[str]) -> bool:
+    lengths = {
+        "close": 3, "reload": 3, "reload_confirm": 3, "root": 3,
+        "groups": 4, "group": 5, "provider": 4,
+        "provider_delete": 4, "provider_delete_confirm": 4,
+        "add_provider": 3, "view": 6, "edit": 6, "toggle": 6,
+    }
+    if len(parts) < 3 or len(parts) != lengths.get(parts[1]):
+        return False
+    try:
+        int(parts[2])
+        if parts[1] == "groups":
+            int(parts[3])
+        elif parts[1] == "group":
+            int(parts[4])
+        elif parts[1] in {"view", "edit", "toggle"}:
+            int(parts[5])
+    except ValueError:
+        return False
+    return True
 
 
 @pyrogram.Client.on_callback_query(pyrogram.filters.regex(rf"^{_CALLBACK_PREFIX}\|"), group=0)
@@ -770,12 +812,24 @@ async def config_callback(client: pyrogram.Client, query: pyrogram.types.Callbac
     if query.message is None or query.data is None:
         return
     parts = str(query.data).split("|")
+    if not _valid_callback_parts(parts):
+        await query.answer("Nút không hợp lệ.", show_alert=True, cache_time=0)
+        return
     action = parts[1]
     owner_id = int(parts[2])
-    if query.from_user is None or query.from_user.id != owner_id:
-        await query.answer("Nút này không dành cho bạn.", show_alert=True, cache_time=30)
+    if query.message.sender_chat is not None or query.message.from_user is None or not query.message.from_user.is_bot or query.from_user is None or query.from_user.id != owner_id or not await _is_admin(query.from_user):
+        await query.answer("Nút này không dành cho bạn.", show_alert=True, cache_time=0)
+        return
+    sess = _SESSIONS.get(owner_id)
+    message_key = (query.message.chat.id, query.message.id)
+    if sess is None or sess.message_key != message_key:
+        await query.answer("Phiên cấu hình đã hết hạn.", show_alert=True, cache_time=0)
         return
 
+    if action != "reload_confirm":
+        _CONFIG_CONFIRMATIONS.pop(message_key, None)
+    if action != "provider_delete_confirm":
+        _PENDING_PROVIDER_DELETES.pop(owner_id, None)
     if action == "close":
         await query.answer()
         try:
@@ -786,8 +840,16 @@ async def config_callback(client: pyrogram.Client, query: pyrogram.types.Callbac
     if action == "reload":
         await query.answer()
         await _edit_menu(query.message, _reload_confirm_text(owner_id), _reload_confirm_markup(owner_id))
+        now = time.monotonic()
+        for key, pending in list(_CONFIG_CONFIRMATIONS.items()):
+            if pending[1] + _CONFIG_CONFIRM_TTL_SECONDS <= now:
+                _CONFIG_CONFIRMATIONS.pop(key, None)
+        _CONFIG_CONFIRMATIONS[(query.message.chat.id, query.message.id)] = (owner_id, now)
         return
     if action == "reload_confirm":
+        if not _consume_reload_confirmation(query.message, owner_id):
+            await query.answer("Xác nhận không hợp lệ hoặc đã hết hạn.", show_alert=True, cache_time=0)
+            return
         await query.answer("Đang reload...")
         await _run_reload(query.message, owner_id)
         return
@@ -817,15 +879,23 @@ async def config_callback(client: pyrogram.Client, query: pyrogram.types.Callbac
         return
     if action == "provider_delete":
         provider = parts[3]
+        if provider not in _session(owner_id).providers.values():
+            await query.answer(_cfg_t("provider_not_found"), show_alert=True)
+            return
         _, _, providers = _parse_settings()
         if provider not in providers:
             await query.answer(_cfg_t("provider_not_found"), show_alert=True)
             return
         await query.answer()
         await _edit_menu(query.message, _provider_delete_confirm_text(provider), _provider_delete_confirm_markup(owner_id, provider))
+        _PENDING_PROVIDER_DELETES[owner_id] = PendingProviderDelete(provider, message_key, time.monotonic())
         return
     if action == "provider_delete_confirm":
         provider = parts[3]
+        pending = _PENDING_PROVIDER_DELETES.pop(owner_id, None)
+        if pending is None or pending.provider != provider or pending.message_key != message_key or pending.created_at + _CONFIG_CONFIRM_TTL_SECONDS <= time.monotonic():
+            await query.answer("Xác nhận không hợp lệ hoặc đã hết hạn.", show_alert=True, cache_time=0)
+            return
         try:
             _delete_provider(provider)
             _mark_dirty(owner_id, f"agent_providers.{provider}")
@@ -892,6 +962,9 @@ async def config_edit_message(client: pyrogram.Client, message: pyrogram.types.M
         return
     if pending.expires_task:
         pending.expires_task.cancel()
+    if message.sender_chat is not None or not await _is_admin(user):
+        await message.reply_text("Permission denied", quote=True)
+        return
     try:
         if pending.mode == "add_provider":
             provider = message.text.strip()

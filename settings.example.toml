@@ -42,6 +42,16 @@ discord_admin_users = [] # Discord user ID được cấp quyền quản trị b
 
 #######################################################################
 
+zalo_enabled = false
+zalo_imei = "YOUR_ZALO_IMEI"
+zalo_cookie = "zpw_sek=...; _zlang=vn; ..." # Chuỗi cookie từ web chat.zalo.me (hoặc định dạng JSON)
+zalo_user_agent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+zalo_keywords = ["waku"] # Từ khóa gọi bot trong nhóm; để trống sẽ dùng bot_keywords.
+zalo_group_allowlist = [] # Danh sách Group ID Zalo cho phép hoạt động; [] = tất cả nhóm.
+zalo_admin_users = [] # Zalo User ID của quản trị viên.
+
+#######################################################################
+
 redis = false
 redis_endpoint = "localhost"
 redis_port = 6379
@@ -54,8 +64,20 @@ agent = true
 agent_model = "default/deepseek-v4-flash" # Model chat chính của bot.
 agent_model_multimodal = "vision/kr/claude-haiku-4.5" # Model phụ để AI đọc ảnh/sticker nếu model chat chính không hỗ trợ hoặc đọc ảnh kém; bỏ trống thì dùng agent_model.
 agent_messages_threshold = 20
+# Giới hạn trên mỗi lượt: số request tới model, lần gọi công cụ và tổng token.
+agent_request_limit = 12
+agent_tool_calls_limit = 20
+agent_total_tokens_limit = 120000
+agent_user_cooldown_seconds = 3
+# MCP tắt mặc định. Chỉ khai báo URL HTTPS và tên tool do người vận hành tin cậy:
+# [agent_mcp_servers.docs]
+# url = "https://mcp.example.org/mcp"
+# tools = ["search_docs"]
+# audience = "owner" # hoặc "public" cho tool chỉ đọc, không chứa bí mật
 agent_whitelist_mode = false
 agent_whitelist = []
+# Only files inside this directory can be uploaded through agent media tools.
+agent_upload_dir = "/waku/data/agent-exports"
 agent_prompt = '''Bạn là Waku, một người bạn dễ thương, vui tính. BẠN PHẢI LUÔN LUÔN TRẢ LỜI BẰNG TIẾNG VIỆT TRONG MỌI HOÀN CẢNH. Không bao giờ được dùng tiếng Trung.'''
 
 #######################################################################

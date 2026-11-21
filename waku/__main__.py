@@ -20,6 +20,7 @@ from waku.logger import logger
 from waku.plugins.reload import complete_pending_reload_status
 from waku.version import runtime_info_text
 from waku.webapp.server import server as webapp_server
+from waku.zalobot import start_zalo_bot, stop_zalo_bot
 
 
 def _get_commands_hash(commands_dict: dict[str, list[BotCommand]]) -> str:
@@ -127,6 +128,8 @@ async def init_bot(client: Client = client):
         common_commands.append(
             BotCommand("forget", i18n.t("bot.cmd.forget", locale=app_config.lang))
         )
+        common_commands.append(BotCommand("compact", "Nén lịch sử trò chuyện AI"))
+        common_commands.append(BotCommand("autocompact", "Xem/đổi ngưỡng tự động nén lịch sử (tokens)"))
     group_common_commands = [
         BotCommand("waifu", i18n.t("bot.cmd.waifu", locale=app_config.lang)),
         BotCommand(
@@ -149,6 +152,7 @@ async def init_bot(client: Client = client):
         BotCommand("botdemote", i18n.t("bot.cmd.botdemote", locale=app_config.lang)),
         BotCommand("config", i18n.t("bot.cmd.config", locale=app_config.lang)),
         BotCommand("greet", i18n.t("bot.cmd.greet", locale=app_config.lang)),
+        BotCommand("agentmd", "Cài đặt agent.md (chỉ dẫn riêng) cho nhóm"),
         BotCommand("clean", "Xoá tin nhắn đang reply"),
         BotCommand("cleanall", "Xoá tin nhắn bot sau mốc reply"),
     ]
@@ -232,6 +236,10 @@ async def init_bot(client: Client = client):
         await start_discord_bot()
     except Exception as e:
         logger.error(f"Failed to start Discord AI chat: {e.__class__.__name__}: {e}")
+    try:
+        await start_zalo_bot()
+    except Exception as e:
+        logger.error(f"Failed to start Zalo bot: {e.__class__.__name__}: {e}")
     logger.success(i18n.t("log.inited", locale=app_config.lang))
     await complete_pending_reload_status(client)
 
@@ -251,6 +259,7 @@ async def stop_bot(client: Client = client):
             logger.warning(f"Error closing code repository: {e}")
 
     await stop_discord_bot()
+    await stop_zalo_bot()
     await webapp_server.stop()
     common.jobqueue.shutdown()
     await db.close_db()

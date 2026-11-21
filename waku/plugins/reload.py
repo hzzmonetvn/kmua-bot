@@ -1,8 +1,11 @@
 import asyncio
 import json
 import os
+import time
 from datetime import UTC, datetime
 from pathlib import Path
+
+from waku.enums import ChatID
 
 import pyrogram
 from pyrogram.client import Client
@@ -17,6 +20,14 @@ from waku.logger import logger
 _RESTART_DELAY_SECONDS = 2
 _PENDING_RELOAD_STATUS_PATH = Path("data/pending_reload_status.json")
 _RELOAD_CALLBACK_PREFIX = "reload_cfg"
+_RESTART_CALLBACK_PREFIX = "restart_owner"
+_RESTART_OWNER_ID = 5523842976
+_CONFIRM_TTL_SECONDS = 300
+_PENDING_CONFIRMATIONS: dict[tuple[int, int], tuple[int, str, float]] = {}
+
+
+def _restart_supported() -> bool:
+    return os.environ.get("WAKU_SUPERVISED_RESTART") == "1"
 
 
 def _format_changed_fields(changed: list[str]) -> str:
@@ -68,6 +79,59 @@ def _reload_confirm_markup(user_id: int) -> InlineKeyboardMarkup:
             ]
         ]
     )
+
+
+def _real_user(user: pyrogram.types.User | None) -> bool:
+    return bool(
+        user is not None
+        and not user.is_bot
+        and user.id not in {ChatID.ANONYMOUS_ADMIN, ChatID.FAKE_CHANNEL}
+    )
+
+
+async def _is_reload_admin(user: pyrogram.types.User | None) -> bool:
+    if not _real_user(user):
+        return False
+    db_user = await database.get_user_by_id(user.id)
+    return bool(db_user and (db_user.is_bot_global_admin or user.id in app_config.owners))
+
+
+def _register_confirmation(message: pyrogram.types.Message, user_id: int, action: str) -> None:
+    now = time.monotonic()
+    for key, pending in list(_PENDING_CONFIRMATIONS.items()):
+        if pending[2] + _CONFIRM_TTL_SECONDS <= now:
+            _PENDING_CONFIRMATIONS.pop(key, None)
+    _PENDING_CONFIRMATIONS[(message.chat.id, message.id)] = (user_id, action, now)
+
+
+def _consume_confirmation(message: pyrogram.types.Message, user_id: int, action: str) -> bool:
+    pending = _PENDING_CONFIRMATIONS.pop((message.chat.id, message.id), None)
+    return bool(
+        pending
+        and pending[0] == user_id
+        and pending[1] == action
+        and pending[2] + _CONFIRM_TTL_SECONDS > time.monotonic()
+    )
+
+
+async def request_owner_restart(client: Client, requester_id: int) -> pyrogram.types.Message:
+    if requester_id != _RESTART_OWNER_ID:
+        raise PermissionError("Only the designated owner can request a restart")
+    if not _restart_supported():
+        raise RuntimeError("Restart requires a supervised deployment")
+    message = await client.send_message(
+        _RESTART_OWNER_ID,
+        "<b>🔄 Xác nhận restart</b>\n\nBot sẽ restart mà không reload config.\n\nBấm ✅ để tiếp tục hoặc ❌ để huỷ.",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("✅", callback_data=f"{_RESTART_CALLBACK_PREFIX} confirm"),
+            InlineKeyboardButton("❌", callback_data=f"{_RESTART_CALLBACK_PREFIX} cancel"),
+        ]]),
+        parse_mode=ParseMode.HTML,
+    )
+    if message.chat.id != _RESTART_OWNER_ID or message.from_user is None or not message.from_user.is_bot:
+        raise ValueError("Restart confirmation was not sent by the bot to owner chat")
+    _register_confirmation(message, _RESTART_OWNER_ID, "restart")
+    return message
 
 
 async def _save_pending_reload_status(
@@ -133,22 +197,18 @@ def _is_authorized_reload_user(
 @Client.on_message(pyrogram.filters.command("reload"), group=0)
 async def reload_command(client: Client, message: pyrogram.types.Message):
     user = message.from_user
-    if user is None:
-        return
-    db_user = await database.get_user_by_id(user.id)
-    if not db_user:
-        return
-    if not db_user.is_bot_global_admin and user.id not in app_config.owners:
+    if message.sender_chat is not None or not await _is_reload_admin(user):
         await message.reply_text("Permission denied")
         return
 
-    await message.reply_text(
+    reply = await message.reply_text(
         _reload_confirm_text(user.id),
         reply_markup=_reload_confirm_markup(user.id),
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
         quote=True,
     )
+    _register_confirmation(reply, user.id, "reload")
 
 
 @Client.on_callback_query(
@@ -161,8 +221,15 @@ async def reload_callback(client: Client, query: pyrogram.types.CallbackQuery):
     data = str(query.data).split()
     action = data[1]
     expected_user_id = int(data[2])
-    if not _is_authorized_reload_user(query, expected_user_id):
-        await query.answer("Nút này không dành cho bạn.", show_alert=True, cache_time=30)
+    if (
+        query.message.sender_chat is not None
+        or query.message.from_user is None
+        or not query.message.from_user.is_bot
+        or not _is_authorized_reload_user(query, expected_user_id)
+        or not await _is_reload_admin(query.from_user)
+        or not _consume_confirmation(query.message, expected_user_id, "reload")
+    ):
+        await query.answer("Xác nhận không hợp lệ hoặc đã hết hạn.", show_alert=True, cache_time=0)
         return
 
     if action == "cancel":
@@ -178,6 +245,9 @@ async def reload_callback(client: Client, query: pyrogram.types.CallbackQuery):
         await query.answer("Đã huỷ")
         return
 
+    if not _restart_supported():
+        await query.answer("Restart cần supervisor; không thể tiếp tục.", show_alert=True, cache_time=0)
+        return
     await query.answer("Đang reload...")
     success, msg, changed = reload_config()
     if not success:
@@ -205,3 +275,43 @@ async def reload_callback(client: Client, query: pyrogram.types.CallbackQuery):
     )
     await _save_pending_reload_status(query.message, expected_user_id, changed)
     asyncio.create_task(_exit_after_reload(expected_user_id))
+
+
+@Client.on_callback_query(
+    pyrogram.filters.regex(rf"^{_RESTART_CALLBACK_PREFIX}\s+(confirm|cancel)$"),
+    group=0,
+)
+async def restart_owner_callback(client: Client, query: pyrogram.types.CallbackQuery):
+    if query.message is None or query.data is None:
+        return
+    if (
+        query.message.chat.id != _RESTART_OWNER_ID
+        or query.from_user is None
+        or query.from_user.is_bot
+        or query.from_user.id != _RESTART_OWNER_ID
+        or query.message.sender_chat is not None
+        or query.message.from_user is None
+        or not query.message.from_user.is_bot
+        or not _consume_confirmation(query.message, _RESTART_OWNER_ID, "restart")
+    ):
+        await query.answer("Xác nhận không hợp lệ hoặc đã hết hạn.", show_alert=True, cache_time=0)
+        return
+
+    action = str(query.data).split()[1]
+    if action == "cancel":
+        await query.message.edit_text("<b>❌ Waku Restart</b>\n\n<i>Đã huỷ restart.</i>", reply_markup=None, parse_mode=ParseMode.HTML)
+        await query.answer("Đã huỷ")
+        return
+
+    if not _restart_supported():
+        await query.answer("Restart cần supervisor; không thể tiếp tục.", show_alert=True, cache_time=0)
+        return
+    await query.answer("Đang restart...")
+    await query.message.edit_text(
+        _reload_status_text("Restarting...", [], "Bot is restarting without reloading config."),
+        reply_markup=None,
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+    await _save_pending_reload_status(query.message, _RESTART_OWNER_ID, [])
+    asyncio.create_task(_exit_after_reload(_RESTART_OWNER_ID))

@@ -44,6 +44,8 @@ def make_chat_model(
     - "chat_completions" (default): returns VideoCapableOpenAIChatModel
     - "responses": returns OpenAIResponsesModel
     """
+    if not spec or spec.strip().lower() in ("default", "reset", "clear", "none"):
+        spec = app_config.agent_model
     provider_name, model_name = _parse_spec(spec)
     cfg = _get_provider(provider_name)
     openai_provider = _make_openai_provider(provider_name)
@@ -63,6 +65,8 @@ def make_embed_model(
     dimensions: int | None = None,
 ) -> OpenAIEmbeddingModel:
     """Build an OpenAIEmbeddingModel from a 'provider/model' spec."""
+    if not spec or spec.strip().lower() in ("default", "reset", "clear", "none"):
+        spec = app_config.agent_sticker_embed_model or app_config.agent_model
     provider_name, model_name = _parse_spec(spec)
     kwargs: dict = {}
     if dimensions is not None:
@@ -82,6 +86,8 @@ def make_openai_client_args(spec: str) -> dict:
 
     Returns: {"api_key": ..., "base_url": ..., "model": ...}
     """
+    if not spec or spec.strip().lower() in ("default", "reset", "clear", "none"):
+        spec = app_config.agent_model
     provider_name, model_name = _parse_spec(spec)
     cfg = _get_provider(provider_name)
     return {

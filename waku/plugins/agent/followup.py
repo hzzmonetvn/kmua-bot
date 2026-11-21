@@ -17,7 +17,15 @@ from waku.plugins.agent.runner import (
     run_agent,
 )
 
-from .agent import agent, model, multimodal_model, powermemory, small_model
+from .agent import (
+    _resolve_instructions,
+    agent,
+    model,
+    multimodal_model,
+    powermemory,
+    small_model,
+    utils,
+)
 from .message_text import get_message_text_markdown
 from .tools import block as tools
 from .whitelist import is_chat_allowed
@@ -32,7 +40,8 @@ if small_model:
     _default_relevance_check_agent = Agent(
         model=small_model or model,
         system_prompt="你是一个对话相关性判断助手。判断用户的新消息是否是对之前对话的延续。请以 JSON 格式输出，格式为：{\"relevance\": true/false, \"reason\": \"说明\"}，不要返回任何其他多余文本。",
-        retries=2,
+        tool_retries=2,
+        output_retries=2,
     )
 else:
     _default_relevance_check_agent = None
@@ -44,11 +53,20 @@ def _make_relevance_check_agent(
     """Return a relevance-check agent using the per-chat small model override if set,
     otherwise fall back to the module-level default (which uses the global small_model)."""
     if override_model_spec:
-        return Agent(
-            model=provider.make_chat_model(override_model_spec),
-            system_prompt="你是一个对话相关性判断助手。判断用户的新消息是否是对之前对话的延续。请以 JSON 格式输出，格式为：{\"relevance\": true/false, \"reason\": \"说明\"}，不要返回任何其他多余文本。",
-            retries=2,
-        )
+        if override_model_spec.strip().lower() in ("default", "reset", "clear", "none"):
+            return _default_relevance_check_agent
+        try:
+            return Agent(
+                model=provider.make_chat_model(override_model_spec),
+                system_prompt="你是一个对话相关性判断助手。判断用户的新消息是否是对之前对话的延续。请以 JSON 格式输出，格式为：{\"relevance\": true/false, \"reason\": \"说明\"}，不要返回任何其他多余文本。",
+                tool_retries=2,
+                output_retries=2,
+            )
+        except Exception as e:
+            logger.warning(
+                f"Failed to create relevance check agent from override {override_model_spec!r}: {e}"
+            )
+            return _default_relevance_check_agent
     return _default_relevance_check_agent
 
 
@@ -224,14 +242,7 @@ Bot回复: {bot_full_output}
     try:
         await common.memstore.set(state.waiting_key(user.id), True)
         await message.reply_chat_action(pyrogram.enums.ChatAction.TYPING)
-        instructions = (
-            app_config.agent_group_prompt
-            if app_config.agent_group_prompt
-            else app_config.agent_prompt
-        )
-        chat_prompt = await memttlcache.get(state.chat_prompt_override_key(chat.id))
-        if chat_prompt:
-            instructions = chat_prompt
+        instructions = await _resolve_instructions(chat.id, True)
         history: list[ModelMessage] = await memttlcache.get(
             state.history_key(chat.id, user.id), []
         )
@@ -257,6 +268,7 @@ Bot回复: {bot_full_output}
 ---
 现在又有用户[{user_data.full_name}]对这个话题继续讨论，请自然地参与对话。
 """
+        await utils.cache_user_image(message, chat.id, user.id)
         await run_agent(
             agi=agent,
             additional_instructions=addtional_instructions,

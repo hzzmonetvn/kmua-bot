@@ -1,0 +1,161 @@
+# Architecture Decision Records (ADR) & Design Log
+
+## 2026-11-11: Gửi câu trả lời hoàn chỉnh, mặc định tắt stream
+- Chọn `agent_streaming = false` cho cấu hình đang chạy và mặc định source; giữ typing nền để báo tiến trình mà không gửi/edit bản nháp liên tục.
+- Nhánh không stream chỉ gửi một lần khi lượt chạy kết thúc; kết quả cuối thay thế lời dẫn trước công cụ, tránh mất câu trả lời cuối. Giữ `deps` khi gửi để bảo toàn định tuyến.
+- Không hạ model hoặc reasoning effort: chưa có đo đạc chứng minh đây là nút thắt. Tắt stream giảm thao tác gửi/edit Telegram, không đảm bảo giảm thời gian sinh nội dung từ provider.
+- Không xóa nhánh streaming để tránh thay đổi lan rộng; vẫn có thể bật lại bằng cấu hình.
+- Kiểm thử: 18 bài kiểm tra complete reply và agent controls chạy thành công.
+
+
+## 1. Tùy chỉnh Reasoning Effort (Cấu hình toàn cục & Ghi đè cấp chat)
+- **Lựa chọn**:
+  - Khai báo `app_config.agent_reasoning_effort` (hỗ trợ `low`, `medium`, `high`, `max` hoặc `None`).
+  - Lưu trữ ghi đè cấp chat trên `memttlcache` với key `agent_chat_effort_override:{chat_id}` thông qua lệnh Telegram `/effort [@chat_id] [low|medium|high|max|default|reset]`.
+  - Truyền `model_settings={"thinking": effective_effort}` vào `agi.iter(...)` của Pydantic AI khi chạy agent trong `runner.py`.
+- **Cân nhắc & Loại bỏ**:
+  - *Lưu cấu hình effort vào bảng SQL database*: Bị loại bỏ vì các phiên trao đổi và điều chỉnh mô hình/effort thường diễn ra nhanh theo ngữ cảnh tương tác và đồng nhất với cơ chế cache model override hiện tại (`agent_chat_model_override`).
+  - *Truyền trực tiếp qua `extra_headers` hoặc tham số riêng của từng provider*: Bị loại bỏ vì Pydantic AI đã chuẩn hóa trường `thinking: ThinkingLevel` trong `ModelSettings` (tự động mapping sang thông số suy nghĩ của các model provider tương ứng).
+
+## 2. Telegram Native Rich Draft Streaming & Thinking Preview
+- **Lựa chọn**:
+  - Tận dụng phương thức `sendRichMessageDraft` của Telegram Bot API với thẻ chuẩn `<tg-thinking>Thinking...</tg-thinking>` và cờ `can_stop=True` (kích hoạt nút dừng màu xanh trên thanh nhập liệu) kết hợp fallback MTProto `InputSendMessageRichMessageDraftAction` qua `OfficialRichDraftStreamer`.
+  - Khởi tạo sớm `StreamingOutput` và gửi bản tin nháp `<tg-thinking>Thinking...</tg-thinking>` ngay khi nhận turn xử lý, trước khi sinh ra token đầu tiên từ mô hình. Điều này kích hoạt widget Thinking native của Telegram kèm icon AI và đồng hồ đếm thời gian thực (0s, 1s, 2s...).
+  - Bắt các sự kiện `ThinkingPart` / `ThinkingPartDelta` từ mô hình suy luận để duy trì trạng thái suy nghĩ liên tục trước khi token văn bản đầu tiên xuất hiện.
+  - Khi token văn bản streaming bắt đầu trả về, cập nhật nội dung draft gồm khối `<tg-thinking>` và nội dung đang stream. Nếu peer không hỗ trợ draft streaming (ví dụ nhóm Telegram - trả về `TEXTDRAFT_PEER_INVALID`), tự động fallback sang cơ chế `_legacy_preview_started`.
+- **Cân nhắc & Loại bỏ**:
+  - *Gửi text thuần "Thinking..." thay vì thẻ `<tg-thinking>`*: Bị loại bỏ vì Telegram client sẽ chỉ hiển thị như văn bản gõ nháp bình thường chứ không render thành widget Thinking với đồng hồ bấm giờ (0s) và hiệu ứng xoay.
+  - *Chỉ dùng edit message định kỳ*: Bị loại bỏ vì Telegram Bot API áp dụng rate limit chặt chẽ cho edit message (gây trễ và giật lag preview).
+  - *Gửi tin nhắn riêng "Thinking..." rồi edit thành câu trả lời*: Bị loại bỏ vì tạo tin nhắn rác không cần thiết nếu agent cần gọi tool hoặc suy nghĩ lâu.
+
+## 3. Dynamic Meta-Tooling cho OmniRoute OpenAPI Spec
+- **Lựa chọn**:
+  - Xây dựng 2 meta-tools: `search_omniroute_api` (tìm kiếm endpoint theo keyword) và `call_omniroute_api` (thực thi API request theo method, path, query_params, body).
+  - Thêm header `User-Agent: Mozilla/5.0` để tương thích với cơ chế WAF/Cloudflare phía trước API.
+  - Lấy token quản trị từ cấu hình `app_config.agent_omniroute_token` và tự động gắn header `Authorization: Bearer <token>`.
+  - Đăng ký công cụ với điều kiện bảo vệ `prepare_not_guest_mode` và `prepare_omniroute_tools`.
+- **Cân nhắc & Loại bỏ**:
+  - *Sinh static tool cho toàn bộ 988 endpoints*: Bị loại bỏ vì spec có tới gần 1,000 endpoint, nếu nhồi toàn bộ vào schema công cụ của model sẽ gây tràn context window và tăng chi phí token không cần thiết.
+
+## 4. Tích hợp REA (Reverse Engineer Anything) Skill
+- **Lựa chọn**:
+  - Nhúng tri thức, quy trình định tuyến mục tiêu và phương pháp luận phân tích dịch ngược từ `Mach1ll/rea` vào `_resolve_instructions` trong `waku/plugins/agent/agent.py`.
+  - Phân tầng kỹ thuật rõ ràng theo loại artifact: Native (ELF, PE, Mach-O), Android (APK, DEX), JavaScript/Electron (ASAR, bundles), WebAssembly (WASM/WAT), Firmware và EVM bytecode.
+  - Áp dụng nguyên tắc lập luận dựa trên bằng chứng (Evidence-based): tách biệt dữ kiện quan sát trực tiếp (Observations), suy luận (Inferences) và điểm chưa xác định (Unknowns).
+- **Cân nhắc & Loại bỏ**:
+  - *Cài đặt trực tiếp full REA node runtime/npm package vào container bot*: Bị loại bỏ vì bot chạy trên môi trường Python container nhẹ, không cần thiết phải mang theo toàn bộ disassembler/Node CLI nặng nề làm phình to image. Nhúng quy trình chỉ dẫn (methodology) giúp agent điều phối và phân tích chính xác với công cụ sẵn có.
+
+## 5. Media & File Delivery Tools và Path Traversal Guard
+- **Lựa chọn**:
+  - Triển khai `waku/plugins/agent/tools/media.py` cung cấp `send_file`, `send_photo`, `send_video` hỗ trợ cả URL Internet và đường dẫn local.
+  - Thiết lập cơ chế Path Traversal Guard nghiêm ngặt: chặn đứng mọi truy cập tới các file nhạy cảm (`.env`, `settings.toml`, `*.key`, `id_rsa`, `passwd`, `shadow`, `.git`) và các thư mục hệ thống nguy hiểm (`/etc`, `/proc`, `/sys`, `/root/.ssh`).
+  - Gửi kèm trạng thái chat action tương ứng (`UPLOAD_DOCUMENT`, `UPLOAD_PHOTO`, `UPLOAD_VIDEO`) và reply parameters theo tin nhắn gốc.
+- **Cân nhắc & Loại bỏ**:
+  - *Cho phép đọc bất kỳ đường dẫn nào trên host/container*: Bị loại bỏ vì tiềm ẩn rủi ro bảo mật nghiêm trọng (LFI / Path Traversal có thể làm rò rỉ token bot hoặc API keys).
+
+## 6. Sinh ảnh và video qua OmniRoute API
+- **Lựa chọn**:
+  - Nâng cấp `generate_image` trong `waku/plugins/agent/tools/image.py` tự động fallback sang OmniRoute `POST /api/v1/images/generations` với model `antigravity/gemini-3.1-flash-image` khi `image_gen_client` chưa cấu hình.
+  - Bổ sung `generate_video` gọi `POST /api/v1/videos/generations` (mặc định model `veoaifree-web/veo` hoặc `veo-free/veo`), tự động download video kết quả và gửi trực tiếp qua `send_video` của Telegram.
+  - Cập nhật `prepare_image_gen_tools` để kích hoạt công cụ khi `agent_omniroute_api_url` khả dụng.
+- **Cân nhắc & Loại bỏ**:
+  - *Bắt buộc cấu hình thêm provider riêng trong `settings.toml` cho ảnh*: Bị loại bỏ vì OmniRoute đã cung cấp sẵn endpoint OpenAI-compatible với 4,000+ models, tận dụng trực tiếp token hiện có giúp hệ thống gọn gàng và không cần sửa cấu hình phức tạp.
+
+## 7. Kiểm soát đặc quyền OmniRoute & Bảo mật Hạ tầng api.hzzmonet.io.vn
+- **Lựa chọn**:
+  - Thiết lập ranh giới đặc quyền nghiêm ngặt (Privilege Boundary / RBAC): Chỉ duy nhất bot owner (@Hzzmonet / Telegram ID `5523842976`) mới có quyền truy cập, hiển thị công cụ (`search_omniroute_api`, `call_omniroute_api`) và thực thi bất kỳ thao tác quản trị nào trên `api.hzzmonet.io.vn`.
+  - Bảo vệ 3 lớp (Defense in Depth):
+    1. *Schema/Tool Filtering Layer*: `prepare_omniroute_tools` ẩn hoàn toàn công cụ khỏi schema mà LLM nhìn thấy đối với tất cả người dùng không phải là owner `5523842976`.
+    2. *Execution Guard Layer*: Cả `search_omniroute_api` và `call_omniroute_api` đều kiểm tra `_is_owner(ctx)` trước khi gửi bất kỳ request mạng nào, từ chối ngay lập tức với `PermissionError` nếu có hành vi gọi trái phép.
+    3. *Instruction & Reasoning Guard Layer*: Nhúng `_OMNIROUTE_SECURITY_INSTRUCTIONS` vào system prompt chỉ đạo mô hình từ chối tuyệt đối mọi yêu cầu can thiệp hạ tầng, tắt/bật model (ví dụ "tắt gemini", "đổi key") từ các thành viên khác trong nhóm chat.
+  - Tách biệt `generate_video` / `generate_image` với `prepare_video_gen_tools` / `prepare_image_gen_tools`: cho phép người dùng thông thường sinh media nhưng không cho phép can thiệp API quản trị OmniRoute.
+- **Cân nhắc & Loại bỏ**:
+  - *Chỉ chặn ở tầng prompt*: Bị loại bỏ vì LLM có thể bị jailbreak hoặc nhầm lẫn prompt injection từ tin nhắn của người dùng trong nhóm.
+  - *Chỉ chặn ở tầng tool execution*: Bị loại bỏ vì nếu tool vẫn xuất hiện trong tool schema, LLM sẽ cố gắng gọi tool và trả về thông báo lỗi hoặc lộ endpoint. Việc ẩn hoàn toàn ở `prepare` giúp agent không hề biết đến sự tồn tại của công cụ quản trị.
+
+## 8. Nhận diện Định danh Người dùng & Xác thực Quyền Owner trong Ngữ cảnh Nhóm Chat
+- **Lựa chọn**:
+  - Bổ sung `|发送者ID:{user_id}` vào tất cả các tiền tố nhãn tin nhắn (`[当前消息|...]`, `[群聊消息|...]`, `[被引用的消息|...]`) trong `waku/plugins/agent/prompt.py`.
+  - Giúp LLM nhận diện tường minh `user_id` thực tế của người gửi thay vì chỉ dựa vào `sender_name` (tránh hiểu nhầm tên giả mạo hoặc từ chối thực hiện lệnh của Owner khi ở trong nhóm).
+- **Cân nhắc & Loại bỏ**:
+  - *Chỉ truyền `user_id` qua `ContextInfo`*: Bị loại bỏ vì `ContextInfo` chỉ được sinh ở tin nhắn đầu tiên khi khởi tạo cuộc trò chuyện mới, còn các lượt hội thoại sau (khi history đã có) sẽ không có ContextInfo, dẫn đến bot mất dấu ID người gửi trong các lượt chat tiếp theo.
+
+## 9. Điều phối công cụ, giới hạn lượt và xác nhận restart
+- **Lựa chọn**:
+  - Đăng ký `send_inline_buttons` như công cụ thực thi gửi Telegram `InlineKeyboardMarkup`, thay vì `ask_user` ở danh sách kiểu output; tái sử dụng `websearch`, lệnh model theo chat và luồng xác nhận restart. Nút không tự cấp quyền. Chỉ ID `5523842976` đã xác thực ở tin nhắn thật hoặc callback hợp lệ được đổi model hay yêu cầu restart qua công cụ.
+  - Giới hạn request, số lần gọi công cụ và token trong cả hai nhánh xử lý; thêm cooldown nguyên tử theo chat/người dùng. Không ghi tham số hoặc kết quả công cụ vào log.
+  - Restart chỉ được thực hiện sau xác nhận ngắn hạn và khi tiến trình có `WAKU_SUPERVISED_RESTART=1`; Docker Compose khai báo cờ này cùng chính sách khởi động lại. Restart không reload cấu hình hoặc deploy mã mới.
+  - Dùng Unicode cho biểu tượng nút; không mô phỏng trạng thái Premium khi chưa có custom-emoji ID và client hỗ trợ.
+- **Cân nhắc & Loại bỏ**:
+  - *Nút callback chạy lệnh tùy ý từ nội dung chat*: Bị loại bỏ vì callback là dữ liệu không đáng tin, phải xác thực tại điểm thực thi.
+  - *Giữ `ask_user` làm output tool duy nhất*: Bị loại bỏ vì model có thể không chọn output đó cho yêu cầu tạo nút và nói rằng chỉ có poll; công cụ gửi nút được đặt trực tiếp trong danh sách tool cùng chỉ dẫn định tuyến rõ ràng.
+  - *Thoát tiến trình ở môi trường không có supervisor*: Bị loại bỏ vì bot sẽ ngừng hoạt động thay vì khởi động lại.
+  - *Gắn custom emoji chưa cấu hình*: Bị loại bỏ vì không có ID hợp lệ để kiểm chứng.
+
+## 10. Media, URL và quyền truy cập OmniRoute
+- **Lựa chọn**:
+  - File local chỉ được đọc trong `agent_upload_dir`, mở với `O_NOFOLLOW` và giới hạn dung lượng; URL tải xuống kiểm tra IP công khai ở kết nối và từng redirect, giới hạn dung lượng/thời gian.
+  - Chỉ owner đã xác thực được gọi bất kỳ endpoint OmniRoute nào, kể cả sinh ảnh/video; `image_gen_client` độc lập vẫn có thể phục vụ sinh ảnh theo cấu hình. `webfetch` URL tùy ý chỉ hiện cho owner; người dùng khác vẫn có `websearch` và các công cụ gửi media từ nguồn hợp lệ. Chặn URL tải media trỏ trực tiếp tới host API quản trị.
+- **Cân nhắc & Loại bỏ**:
+  - *Sinh ảnh/video qua token OmniRoute cho mọi thành viên*: Bị loại bỏ vì trái với ranh giới chỉ-owner của `api.hzzmonet.io.vn`; cần dịch vụ sinh media riêng nếu muốn mở cho mọi người.
+  - *Blacklist đường dẫn local hoặc chỉ kiểm tra DNS trước khi kết nối*: Bị loại bỏ vì symlink, traversal và DNS rebinding.
+  - *Cho mọi người crawl URL tùy ý*: Bị loại bỏ vì trình thu thập web hiện tại chưa khóa URL nội bộ, DNS và redirect.
+
+## 11. Kết nối MCP opt-in
+- **Lựa chọn**:
+  - Chỉ đăng ký các server HTTPS và tên công cụ được người vận hành cấu hình trước; audience là `owner` (mặc định) hoặc `public`. Kết nối kiểm tra IP công khai tại socket, không theo redirect, có thời hạn và cắt ngắn kết quả. Không cấu hình thì không có công cụ MCP.
+- **Cân nhắc & Loại bỏ**:
+  - *Nhận endpoint, thông tin xác thực hoặc lệnh `stdio` từ tin nhắn*: Bị loại bỏ vì mở quyền gọi mạng và chạy lệnh ngoài phạm vi cho phép.
+  - *Tự chọn server MCP công cộng*: Bị loại bỏ vì chưa có server tin cậy để kiểm chứng.
+
+## 12. Danh tính người gửi do backend xác thực trong chỉ dẫn
+- **Lựa chọn**:
+  - Mỗi lượt chạy, `_dynamic_instructions` ghép thêm khối `[Verified sender]` từ `sender_identity_instructions(ctx)`, dùng chung `_verified_owner` với các công cụ owner-only. Owner thật được báo rõ là owner; mọi người khác được báo rõ là không phải owner.
+- **Cân nhắc & Loại bỏ**:
+  - *Để model tự so `发送者ID` với ID trong chỉ dẫn bảo mật*: Bị loại bỏ vì model vẫn bỏ sót và từ chối owner, hoặc dựa vào tên hiển thị.
+  - *Đặt danh tính trong nội dung tin nhắn người dùng*: Bị loại bỏ vì nội dung đó có thể bị giả mạo; chỉ dẫn hệ thống do backend sinh ra.
+
+## 13. Tối ưu phòng thủ đa tầng & Chuẩn hóa ranh giới công cụ
+- **Lựa chọn**:
+  - Chuẩn hóa chuẩn hóa URL hostname với `.rstrip(".").lower()` khi so sánh domain quản trị `api.hzzmonet.io.vn`.
+  - Khóa chặt endpoint gọi hạ tầng trong `call_omniroute_api`: chỉ chấp nhận path bắt đầu bằng `/api/` và từ chối tuyệt đối `//` để tránh bypass đường dẫn hoặc chuyển hướng không mong muốn.
+  - Sửa đổi cơ chế `UsageLimits` trong `runner.py`: hỗ trợ giá trị `<= 0` đại diện cho không giới hạn (`None` trong Pydantic AI) thay vì ép buộc `max(1, limit)`.
+
+## 14. Khắc phục lỗi bot không phản hồi sau khi thay đổi model chat (/model và change_chat_model)
+- **Lựa chọn**:
+  - Nhận diện các từ khóa reset (`default`, `reset`, `clear`, `none`) trong lệnh `/model` và công cụ `change_chat_model` để xóa override và đưa model về mặc định toàn bot thay vì gán chuỗi literal `'default'` vào cache (nguyên nhân gây lỗi HTTP 400 Bad Request từ OmniRoute: `Unable to determine provider for model 'default'`).
+  - Phân tích linh hoạt target chat ID trong `/model`: chấp nhận cả ID bắt đầu bằng `@` hoặc số nguyên trực tiếp (ví dụ `-100...`) để tránh lỗi gộp chat ID vào tên model khiến provider bị hiểu sai.
+  - Kiểm tra và xác thực `provider_name` trước khi lưu override; từ chối và hướng dẫn rõ ràng nếu provider chưa cấu hình trong `agent_providers` (kèm gợi ý prefix `default/<model>` cho các model trên OmniRoute).
+  - Bổ sung cơ chế phòng vệ và tự phục hồi (fail-safe recovery) trong `runner.py`, `followup.py` và `provider.py`: tự động phát hiện override hỏng hoặc chuỗi `'default'`, xóa sạch cache sai và fallback an toàn về global default model (`model` / `multimodal_model`) thay vì crash unhandled exception làm bot im lặng.
+- **Cân nhắc & Loại bỏ**:
+  - *Tự động biến mọi chuỗi model không có provider thành `default/<spec>` trong `_parse_spec`*: Bị loại bỏ vì vi phạm hợp đồng kiến trúc đa provider (`provider/model`), làm mất khả năng phát hiện lỗi nhập sai provider của người dùng và làm sai lệch các test case ranh giới provider.
+  - *Chỉ sửa lệnh `/model` mà không thêm fallback trong `runner.py`*: Bị loại bỏ vì các chat đã bị dính override hỏng trước đó trong bộ nhớ cache vẫn sẽ tiếp tục làm bot im lặng cho đến khi can thiệp thủ công.
+- **Cân nhắc & Loại bỏ**:
+  - *Cho phép đường dẫn tùy ý trong `call_omniroute_api`*: Bị loại bỏ vì API đặc quyền của OmniRoute chỉ phục vụ các endpoint `/api/...`, việc mở rộng tùy ý làm tăng rủi ro truy cập ngoài dự kiến.
+  - *Giữ nguyên `max(1, limit)` cho mọi trường hợp*: Bị loại bỏ vì khi người vận hành cấu hình `0` (với ý định tắt giới hạn), hệ thống sẽ ngắt lượt ngay token đầu tiên.
+
+## 14. Tối ưu độ trễ Agent & Chuyển đổi API sang Localhost
+- **Lựa chọn**:
+  - Trỏ base URL của LLM provider `default` sang `http://localhost:20128/v1` và OmniRoute sang `http://localhost:20128` trong `settings.toml`.
+  - Loại bỏ các khoảng `asyncio.sleep` giả lập độ trễ gõ phím ngẫu nhiên trong `waku/plugins/agent/output.py:reply_output` khi gửi các đoạn tin nhắn fallback, cho phép tin nhắn xuất hiện ngay lập tức trên Telegram sau khi sinh xong.
+  - Hạ `agent_context_window_tokens` từ 400,000 xuống 32,000 tokens và `agent_context_compress_ratio` xuống 0.8 để kích hoạt cơ chế nén lịch sử tự động, ngăn chặn bùng nổ kích thước context và giảm TTFT (Time To First Token).
+  - Đặt `agent_reasoning_effort = "low"` thay cho `"medium"` để giảm thời gian mô hình dành cho reasoning token trước khi trả lời.
+- **Cân nhắc & Loại bỏ**:
+  - *Giữ độ trễ gõ phím giả lập*: Bị loại bỏ vì gây hoãn thêm từ 5–15 giây cho mỗi lượt trả lời 3-5 đoạn tin nhắn, làm trải nghiệm phản hồi rất chậm.
+  - *Tắt hoàn toàn streaming*: Bị loại bỏ vì streaming draft vẫn cung cấp phản xạ ban đầu tốt khi Telegram client hỗ trợ.
+
+## 17. Khắc phục lỗi Streaming Preview, Deprecation Warnings và Đồng bộ Môi trường Zalo Bot
+- **Lựa chọn**:
+  - Bắt lỗi và không re-raise trong `_send_new_message` (`waku/plugins/agent/output.py`): kiểm tra `preview_text = plain[: self.MAX_PREVIEW_LENGTH]` và `if not preview_text.strip(): return False` để phòng ngừa triệt để lỗi `400 MESSAGE_EMPTY`. Khi `reply_text` ném ngoại lệ (như `ChatWriteForbidden` hoặc ngắt kết nối mạng), ghi log warning và trả về `False` thay vì ném exception làm crash `_start_task`.
+  - Trong `finalize()` của `StreamingOutput`: bọc `await self._start_task` trong `try...except` để đảm bảo quá trình hoàn tất tin nhắn và fallback về `reply_output` luôn diễn ra ổn định, ngay cả khi preview ban đầu không gửi được.
+  - Trong `waku/plugins/agent/rich_output.py`: kiểm tra `pyrogram.errors.Forbidden` để re-raise trực tiếp thay vì cố gắng gửi lại tin nhắn plain text khi bot không có quyền gửi tin nhắn trong chat (`ChatWriteForbidden`).
+  - Thay thế toàn bộ tham số deprecated `retries` bằng `tool_retries` và `output_retries` theo chuẩn Pydantic AI trên các file `waku/plugins/agent/agent.py`, `waku/plugins/agent/followup.py` và `waku/plugins/agent/sticker_memory.py`.
+  - Khắc phục cờ đăng nhập trong `waku/zalobot/zlapi/Async/_state.py`: thiết lập `cls._loggedin = True` khi lấy thành công secret key `zpw_enk` từ Zalo Web API.
+  - Đồng bộ các gói phụ thuộc `pycryptodome` và `munch` vào môi trường ảo `.venv` bên trong container `waku-bot`, đồng thời bổ sung volume mount `pyproject.toml` và `uv.lock` trong `docker-compose.yml` để đảm bảo bot luôn đủ module khi khởi động lại.
+- **Cân nhắc & Loại bỏ**:
+  - *Để `_send_new_message` tiếp tục re-raise ngoại lệ*: Bị loại bỏ vì streaming preview chỉ là tính năng phụ trợ hiển thị; nếu gửi tin nhắn nháp thất bại không được phép làm hủy bỏ hoặc ngắt quãng cả phiên trả lời của agent.
+  - *Chỉ sửa mã nguồn trên host mà không cập nhật venv/mount file vào container*: Bị loại bỏ vì container `waku-bot` chạy độc lập với venv riêng; nếu không cài đặt thư viện vào container thì Zalo bot sẽ gặp lỗi `ModuleNotFoundError: No module named 'Crypto'`.
+
+
+
+

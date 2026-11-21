@@ -59,9 +59,13 @@ async def send_rich_reply(
     if chat is None:
         raise ValueError("Cannot reply without a chat")
     plain, entities = convert_md(markdown)
+    if not plain.strip():
+        return None
     if not should_use_rich_message(markdown):
         try:
             return await message.reply_text(plain, entities=entities)
+        except pyrogram.errors.Forbidden:
+            raise
         except Exception as entity_error:
             logger.warning(
                 "Entity send failed; sending plain text: "

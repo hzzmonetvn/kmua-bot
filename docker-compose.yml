@@ -14,11 +14,15 @@ services:
     ports:
       - "8180:8180"  # Health check endpoint
     volumes:
-      - ./data:/waku/data
-      - ./logs:/waku/logs
-      - ./settings.toml:/waku/settings.toml
+      - ./data:/waku/data:Z
+      - ./logs:/waku/logs:Z
+      - ./waku:/waku/waku:Z
+      - ./settings.toml:/waku/settings.toml:Z
+      - ./pyproject.toml:/waku/pyproject.toml:Z
+      - ./uv.lock:/waku/uv.lock:Z
     environment:
       - TZ=Asia/Ho_Chi_Minh
+      - WAKU_SUPERVISED_RESTART=1
     network_mode: host
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8180/health"]
@@ -31,7 +35,7 @@ services:
         condition: service_healthy
 
   db:
-    image: postgres:15-alpine
+    image: docker.io/library/postgres:15-alpine
     container_name: waku-db
     restart: always
     environment:
@@ -41,7 +45,7 @@ services:
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
-      - ./pgdata:/var/lib/postgresql/data
+      - ./pgdata:/var/lib/postgresql/data:Z
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U waku -d wakudb"]
       interval: 5s

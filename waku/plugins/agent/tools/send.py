@@ -623,7 +623,9 @@ async def send_sticker(
 
     results = await sticker_vec.search(ctx.deps.chat_id, embedding, k=1)
     if not results:
-        raise ModelRetry("No matching sticker found in this group's sticker memory.")
+        results = await sticker_vec.search(None, embedding, k=1)
+    if not results:
+        raise ModelRetry("No matching sticker found in sticker memory.")
 
     file_id, description, distance = results[0]
     logger.debug(

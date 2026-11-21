@@ -1,4 +1,6 @@
 def history_key(chat_id: int, user_id: int) -> str:
+    if chat_id < 0:
+        return f"message_history_with_agent:{chat_id}"
     return f"message_history_with_agent:{chat_id}:{user_id}"
 
 
@@ -62,6 +64,11 @@ def periodic_reaction_counter_key(chat_id: int, user_id: int) -> str:
 def chat_prompt_override_key(chat_id: int) -> str:
     """Per-chat system prompt override. Replaces the default prompt for this chat."""
     return f"agent_chat_prompt_override:{chat_id}"
+
+
+def chat_effort_override_key(chat_id: int) -> str:
+    """Per-chat reasoning effort override (e.g. low, medium, high, max)."""
+    return f"agent_chat_effort_override:{chat_id}"
 
 
 def user_blocked_key(user_id: int) -> str:

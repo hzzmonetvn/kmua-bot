@@ -40,14 +40,16 @@ if app_config.agent_sticker_memory:
         _embedding_agent = Agent(
             model=provider.make_chat_model(chat_embed_spec),
             output_type=str,
-            retries=2,
+            tool_retries=2,
+            output_retries=2,
         )
     elif _embed_spec.startswith("chat/"):
         chat_embed_spec = _embed_spec.removeprefix("chat/")
         _embedding_agent = Agent(
             model=provider.make_chat_model(chat_embed_spec),
             output_type=str,
-            retries=2,
+            tool_retries=2,
+            output_retries=2,
         )
     else:
         embedder = Embedder(
@@ -60,7 +62,8 @@ if app_config.agent_sticker_memory:
     _description_agent = Agent(
         model=provider.make_chat_model(_desc_spec),
         output_type=str,
-        retries=2,
+        tool_retries=2,
+        output_retries=2,
     )
 
 

@@ -48,8 +48,15 @@ class VideoCapableOpenAIChatModel(OpenAIChatModel):
                 },
             }
 
-        # For non-video content, use parent implementation
-        return await super()._map_binary_content_item(item)
+        # For non-video content, use parent implementation, falling back safely if unsupported
+        try:
+            return await super()._map_binary_content_item(item)
+        except (RuntimeError, NotImplementedError) as e:
+            # Fallback for binary types not recognized by pydantic-ai
+            return {
+                "type": "text",
+                "text": f"[Binary content ({item.media_type}): {len(item.data)} bytes]",
+            }
 
 
 def make_video_capable_chat_model(spec: str) -> VideoCapableOpenAIChatModel:
