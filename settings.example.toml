@@ -116,15 +116,16 @@ agent_sticker_embed_dimensions = 64
 agent_9router_api_url = "http://localhost:20128"
 agent_9router_token = ""
 
-# Remote sandbox for the owner-only sandbox_exec tool.
-# This must be a SEPARATE host, never the machine running the bot.
-# Commands run as this user; keep it non-root where possible.
-agent_sandbox_host = "" # e.g. "sandbox.example.org"
+# Remote sandbox for the owner-only sandbox_exec and read_file_via_vm tools.
+# Defaults target hypervm.sh: it boots a fresh disposable microVM per SSH
+# connection, any SSH key works, and the login user is "new".
+# Point agent_sandbox_host elsewhere only if that host is NOT the machine
+# running the bot; a host resolving back to it is refused.
+agent_sandbox_host = "hypervm.sh"
 agent_sandbox_port = 22
-agent_sandbox_user = "root"
-agent_sandbox_password = "" # hoặc dùng agent_sandbox_key_path
-agent_sandbox_key_path = "" # ưu tiên key hơn password
-agent_sandbox_workdir = "/root"
+agent_sandbox_user = "new"
+agent_sandbox_password = ""
+agent_sandbox_key_path = "" # e.g. "/home/opc/.ssh/id_ed25519"; empty = use ~/.ssh defaults
 agent_sandbox_timeout = 120
 agent_sandbox_output_max_chars = 12000
 

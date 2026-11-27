@@ -245,3 +245,41 @@
 
 ### 3. Instruction cập nhật theo
 - `_AGENT_ACTION_INSTRUCTIONS` và `_OMNIROUTE_SECURITY_INSTRUCTIONS` bỏ mọi câu về "chờ xác nhận"; nói rõ owner có full quyền trên sandbox, và lý do bị từ chối chỉ còn: không phải owner, hoặc host trỏ về chính máy bot.
+
+
+## 2026-11-27: hypervm.sh thay sandbox riêng, đọc file qua VM, log timeout đầy đủ
+
+### 1. Đổi transport sang hypervm.sh, bỏ "session bền"
+- **Phát hiện**: `ssh new@hypervm.sh` boot một Firecracker microVM **mới mỗi lần kết nối**, VM chết khi kết nối đóng. Đã kiểm chứng: hai lần đăng nhập liên tiếp có `boot_id` khác nhau và file tạo ở lần trước không còn.
+- **Ràng buộc của nền tảng** (từ `skills@hypervm.sh:hyper/SKILL.md`): VM sống tối đa 10 phút, 1 core / 512 MB / 8 GB; **một VM mỗi network tại một thời điểm**; không có gì tồn tại giữa hai lần gọi.
+- **Lựa chọn**: `sandbox_session.run_script()` mở một kết nối, pipe script qua `stdin` vào `sh -s`, đọc `stdout`+`stderr`, đóng kết nối. `asyncio.Lock` toàn cục tuần tự hoá các lần gọi vì nền tảng không cho chạy song song. Timeout bị kẹp về `_VM_MAX_SECONDS = 600`.
+- **Cân nhắc & Loại bỏ**:
+  - *Giữ mô hình session bền*: **không thể** — VM không tồn tại sau khi kết nối đóng. Đây là ràng buộc của dịch vụ, không phải lựa chọn thiết kế.
+  - *Mở nhiều kết nối song song cho nhanh*: loại bỏ — đã test, kết nối thứ hai bị `PermissionDenied` khi kết nối thứ nhất còn mở.
+  - *Giữ `sandbox_session_reset`*: loại bỏ — mỗi lệnh đã là VM mới, reset vô nghĩa.
+  - *Giữ `agent_sandbox_workdir`*: loại bỏ — không có thư mục làm việc nào tồn tại giữa các lần gọi.
+  - *Bắt lỗi auth chung chung*: loại bỏ — hypervm.sh in lý do từ chối trước `Permission denied`; `_explain_refusal()` trích dòng đó ra (build toolchain, network đã có VM).
+
+### 2. Tool đọc file: `read_file_via_vm`
+- **Vấn đề**: Telegram chỉ cho bytes. PDF, .docx, archive, SQLite, media không trả lời được từ bytes, và không nên giải nén/parse file lạ trên chính máy chạy bot.
+- **Lựa chọn**: tải file từ Telegram → base64 → ghi vào `/tmp/upload/` trong VM → cài đúng công cụ cần (`pdftotext`, `pandoc`, `antiword`, `sqlite3`, `ffprobe`, `p7zip`, `unrar`, `exiftool`) → trích text → trả về. `_classify()` chọn chiến lược theo tên file + MIME; nhánh `text` đọc thẳng, `archive` liệt kê rồi trích text của từng file bên trong, `binary` fallback sang `strings`.
+- **Giới hạn**: 64 MB mỗi file, output cắt theo `agent_sandbox_output_max_chars`.
+- **Cân nhắc & Loại bỏ**:
+  - *Chỉ mở rộng danh sách đuôi file trong `prompt.py`*: loại bỏ — vẫn phải parse PDF/Office trên máy bot, và mỗi định dạng mới là một dependency mới vào image.
+  - *Dùng API cloud để OCR/parse*: loại bỏ — gửi file người dùng lên dịch vụ ngoài, và cần key.
+  - *Cài sẵn mọi công cụ vào image*: loại bỏ — image đã 4.45 GB; VM cài theo nhu cầu, mỗi lần ~5-10s.
+  - *Stream file theo chunk*: để dành; base64 một lần đủ cho giới hạn 64 MB và đơn giản hơn.
+
+### 3. Thông báo "Đang khởi tạo VM, vui lòng chờ..."
+- **Lý do**: mỗi lần gọi boot VM mất 3-11s, cộng thêm `apt-get install` khi cần công cụ. Không có thông báo thì người dùng thấy bot im lặng.
+- **Lựa chọn**: `sandbox_exec` và `read_file_via_vm` gửi `🖥️ Đang khởi tạo VM, vui lòng chờ...` vào chat **trước** khi kết nối; lỗi gửi thông báo không làm hỏng lượt chạy (chỉ log debug). Instruction dặn model **không** lặp lại thông báo này.
+- **Cân nhắc & Loại bỏ**:
+  - *Sửa tin nhắn thông báo thành kết quả sau khi xong*: loại bỏ — output có thể vượt giới hạn sửa tin của Telegram; giữ thông báo riêng và trả kết quả riêng.
+  - *Chỉ dựa vào typing indicator*: loại bỏ — typing không nói được là đang boot máy mới.
+
+### 4. Log timeout đầy đủ thay câu chung
+- **Vấn đề**: `bot.msg.agent.errors.timeout` chỉ nói "mất quá nhiều thời gian (180 giây)", không cho biết chết ở đâu. Log thật cho thấy nguyên nhân thực là history ~50k token bị nén lại mỗi lượt, cộng sandbox session liên tục stale.
+- **Lựa chọn**: `_TurnTrace` ghi model, bước hiện tại, số request model, số tool call, tool đang chạy, kích thước history. Khi timeout, owner nhận thêm khối `<pre>` chứa các dòng đó; log cũng ghi kèm.
+- **Cân nhắc & Loại bỏ**:
+  - *Chỉ tăng timeout*: loại bỏ — 180s đã dài; nguyên nhân là nén history lặp lại, tăng timeout chỉ làm chậm phản hồi lỗi.
+  - *Hiện trace cho mọi người*: loại bỏ — lộ tên model và cấu trúc nội bộ trong group.

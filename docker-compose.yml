@@ -20,6 +20,8 @@ services:
       - ./settings.toml:/waku/settings.toml:Z
       - ./pyproject.toml:/waku/pyproject.toml:Z
       - ./uv.lock:/waku/uv.lock:Z
+      # SSH key used to reach the disposable sandbox VM (read-only).
+      - /home/opc/.ssh/id_ed25519:/waku/.ssh/id_ed25519:ro,Z
     environment:
       - TZ=Asia/Ho_Chi_Minh
       - WAKU_SUPERVISED_RESTART=1

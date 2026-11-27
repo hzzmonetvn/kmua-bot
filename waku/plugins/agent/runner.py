@@ -1,5 +1,7 @@
 import asyncio
 import html
+import time
+from dataclasses import dataclass, field
 from typing import Any
 
 import pydantic_ai
@@ -36,6 +38,44 @@ from waku.plugins.agent.prompt import check_needs_multimodal
 from waku.plugins.agent.whitelist import is_chat_allowed
 
 _MAX_ERROR_DETAIL_CHARS = 3500
+
+
+@dataclass
+class _TurnTrace:
+    """What the turn was doing when it ran out of time.
+
+    A timeout that only says "took too long" cannot be acted on. This records
+    the last step the run reached so the reply can name it: which model was
+    being called, which tool was in flight, how many model requests and tool
+    calls had already happened, and how big the history was.
+    """
+
+    started: float = field(default_factory=time.monotonic)
+    model_spec: str = ""
+    step: str = "chuẩn bị"
+    requests: int = 0
+    tool_calls: int = 0
+    current_tool: str | None = None
+    history_messages: int = 0
+    history_tokens: int | None = None
+
+    def describe(self, timeout: float) -> str:
+        elapsed = time.monotonic() - self.started
+        lines = [
+            f"model: {self.model_spec or '(không rõ)'}",
+            f"dừng ở bước: {self.step}",
+            f"đã chạy: {elapsed:.0f}s / giới hạn {timeout:.0f}s",
+            f"request model: {self.requests}",
+            f"lượt gọi tool: {self.tool_calls}",
+        ]
+        if self.current_tool:
+            lines.append(f"tool đang chạy khi hết giờ: {self.current_tool}")
+        if self.history_messages:
+            size = f"{self.history_messages} tin"
+            if self.history_tokens:
+                size += f" (~{self.history_tokens} token)"
+            lines.append(f"lịch sử chat: {size}")
+        return "\n".join(lines)
 
 
 def _format_agent_error_detail(exc: BaseException) -> str:
@@ -178,6 +218,7 @@ async def _run_agent_impl(
     model: Any,
     lang: str,
     additional_instructions: str | None = None,
+    trace: _TurnTrace | None = None,
 ) -> None:
     """Run the agent with full streaming/non-streaming support, history saving,
     TypingKeepAlive and unified error handling.
@@ -249,6 +290,10 @@ async def _run_agent_impl(
         total_tokens_limit=app_config.agent_total_tokens_limit if app_config.agent_total_tokens_limit > 0 else None,
     )
 
+    if trace is not None:
+        trace.step = "gọi model"
+        trace.history_messages = len(model_history)
+
     try:
         ctx = TypingKeepAlive(client, message) if not is_guest_mode else None
         if ctx is not None:
@@ -272,6 +317,10 @@ async def _run_agent_impl(
                     ) as agent_run:
                         async for node in agent_run:
                             if Agent.is_model_request_node(node):
+                                if trace is not None:
+                                    trace.requests += 1
+                                    trace.current_tool = None
+                                    trace.step = f"chờ model trả lời (request {trace.requests})"
                                 async with node.stream(agent_run.ctx) as request_stream:
                                     async for event in request_stream:
                                         if isinstance(event, PartStartEvent):
@@ -307,6 +356,10 @@ async def _run_agent_impl(
                                 for part in node.model_response.parts:
                                     if part.part_kind == "tool-call":
                                         has_tool_calls = True
+                                        if trace is not None:
+                                            trace.tool_calls += 1
+                                            trace.current_tool = part.tool_name
+                                            trace.step = f"chạy tool {part.tool_name}"
                                         logger.debug(
                                             f"Tool call for user {user_id} in chat {chat_id}: "
                                             f"{part.tool_name}"
@@ -395,6 +448,10 @@ async def _run_agent_impl(
                         if Agent.is_call_tools_node(node):
                             for part in node.model_response.parts:
                                 if part.part_kind == "tool-call":
+                                    if trace is not None:
+                                        trace.tool_calls += 1
+                                        trace.current_tool = part.tool_name
+                                        trace.step = f"chạy tool {part.tool_name}"
                                     logger.debug(
                                         f"Tool call for user {user_id} in chat {chat_id}: "
                                         f"{part.tool_name}"
@@ -408,6 +465,10 @@ async def _run_agent_impl(
                                     else:
                                         full_output_parts.append(part.content)
                         elif Agent.is_model_request_node(node):
+                            if trace is not None:
+                                trace.requests += 1
+                                trace.current_tool = None
+                                trace.step = f"chờ model trả lời (request {trace.requests})"
                             for part in node.request.parts:
                                 if part.part_kind == "tool-return":
                                     logger.trace(
@@ -551,6 +612,9 @@ async def run_agent(
         except ValueError:
             await message.reply_text("Bạn đang gửi yêu cầu quá nhanh. Vui lòng thử lại sau vài giây.")
             return
+    trace = _TurnTrace(
+        model_spec=str(getattr(model, "model_name", "") or getattr(model, "model", "") or ""),
+    )
     coro = _run_agent_impl(
         agi=agi,
         client=client,
@@ -564,6 +628,7 @@ async def run_agent(
         model=model,
         lang=lang,
         additional_instructions=additional_instructions,
+        trace=trace,
     )
     try:
         if timeout > 0:
@@ -571,12 +636,16 @@ async def run_agent(
         else:
             await coro
     except TimeoutError:
+        detail = trace.describe(timeout)
         logger.warning(
-            f"Agent run timed out after {timeout}s for user {user_id} in chat {chat_id}"
+            f"Agent run timed out after {timeout}s for user {user_id} in chat {chat_id}\n{detail}"
         )
         text = i18n.t("bot.msg.agent.errors.timeout", locale=lang).format(
             seconds=timeout
         )
+        # The owner gets the diagnosis; a plain timeout sentence cannot be acted on.
+        if user_id in app_config.owners:
+            text = f"{text}\n\n{_format_agent_error_detail(TimeoutError(detail))}"
         if deps.is_guest_mode:
             await reply_output(client, message, text, deps=deps)
         else:

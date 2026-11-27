@@ -173,13 +173,14 @@ class _AppConfig(pydantic.BaseModel):
     # 9router gateway (OpenAI-compatible). Replaces the OmniRoute admin API.
     agent_9router_api_url: str = "http://localhost:20128"
     agent_9router_token: str = ""
-    # Remote sandbox used by the owner-only exec tool.
-    agent_sandbox_host: str = ""
+    # Remote sandbox used by the owner-only exec and file-reading tools.
+    # Defaults target hypervm.sh: any SSH key works, the login user is "new",
+    # and every connection boots a fresh disposable VM.
+    agent_sandbox_host: str = "hypervm.sh"
     agent_sandbox_port: int = 22
-    agent_sandbox_user: str = "root"
+    agent_sandbox_user: str = "new"
     agent_sandbox_password: str = ""
     agent_sandbox_key_path: str = ""
-    agent_sandbox_workdir: str = "/root"
     agent_sandbox_timeout: int = 120
     agent_sandbox_output_max_chars: int = 12000
     agent_upload_dir: Path = Path("/waku/data/agent-exports")
