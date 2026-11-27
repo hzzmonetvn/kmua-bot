@@ -117,8 +117,9 @@ agent_9router_api_url = "http://localhost:20128"
 agent_9router_token = ""
 
 # Remote sandbox for the owner-only sandbox_exec and read_file_via_vm tools.
-# Defaults target hypervm.sh: it boots a fresh disposable microVM per SSH
-# connection, any SSH key works, and the login user is "new".
+# Primary: hypervm.sh boots a fresh disposable microVM per SSH connection, any
+# SSH key works, and the login user is "new". Its VMs are killed after 10
+# minutes, so nothing can be kept alive there.
 # Point agent_sandbox_host elsewhere only if that host is NOT the machine
 # running the bot; a host resolving back to it is refused.
 agent_sandbox_host = "hypervm.sh"
@@ -128,6 +129,16 @@ agent_sandbox_password = ""
 agent_sandbox_key_path = "" # e.g. "/home/opc/.ssh/id_ed25519"; empty = use ~/.ssh defaults
 agent_sandbox_timeout = 120
 agent_sandbox_output_max_chars = 12000
+
+# Fallback used when the primary refuses or is unreachable. This is a normal
+# machine, so a shell is kept open between calls and state survives there.
+# agent_sandbox_idle_minutes counts from the last command; /sandbox changes it.
+agent_sandbox_fallback_host = "" # empty = no fallback
+agent_sandbox_fallback_port = 22
+agent_sandbox_fallback_user = "root"
+agent_sandbox_fallback_password = ""
+agent_sandbox_fallback_key_path = ""
+agent_sandbox_idle_minutes = 60
 
 # Periodic sticker / reaction: force the model to call the tool every N conversations.
 # Set to 0 to disable.

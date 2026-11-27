@@ -1,15 +1,19 @@
-"""Owner-only shell execution on a disposable hypervm.sh VM.
+"""Owner-only shell execution on a remote sandbox.
 
-The owner has full command access on the VM. There is no blocklist and no
-confirmation step: every command the owner asks for runs as-is.
+The owner has full command access. There is no blocklist and no confirmation
+step: every command the owner asks for runs as-is.
+
+Two backends, tried in order: hypervm.sh (a fresh disposable VM per call, killed
+by the platform after 10 minutes) and an optional fallback host where a shell is
+kept open between calls and closed after a configurable idle period.
 
 The one invariant enforced here is *where* it runs. Commands only ever go over
-SSH to ``agent_sandbox_host``, and the transport refuses to connect when that
+SSH to a configured sandbox host, and the transport refuses to connect when that
 host resolves back to this machine, so a misconfiguration cannot silently turn
 this into local execution.
 
-Because each call boots a new VM (and the boot takes a few seconds), the owner
-gets a "đang khởi tạo VM" notice first, which is then replaced by the result.
+Because booting a VM takes a few seconds, the owner gets a "đang khởi tạo VM"
+notice first, which is then replaced by the result.
 """
 
 from __future__ import annotations
@@ -64,22 +68,26 @@ async def _run(ctx: RunContext[datatype.ContextDeps], command: str) -> str:
         return f"Lỗi kết nối sandbox.\n{e.__class__.__name__}: {e}"
 
     body = _truncate(result.output) if result.output.strip() else "(không có output)"
-    return (
-        f"$ {command}\n[exit {result.exit_status}] VM mới, {result.elapsed:.1f}s\n\n{body}"
-    )
+    if result.backend == "fallback":
+        where = f"server dự phòng (shell giữ {sandbox_session.idle_minutes()} phút), {result.elapsed:.1f}s"
+    else:
+        where = f"VM mới, {result.elapsed:.1f}s"
+    return f"$ {command}\n[exit {result.exit_status}] {where}\n\n{body}"
 
 
 async def sandbox_exec(
     ctx: RunContext[datatype.ContextDeps], command: str
 ) -> str:
-    """Run a shell command on a fresh disposable VM and return its output.
+    """Run a shell command on the remote sandbox and return its output.
 
-    Each call boots a new Ubuntu VM on hypervm.sh; nothing carries over from a
-    previous call, so put multi-step work in one command with ``&&`` or a
-    heredoc. The VM is root, has git/curl/wget/jq/ripgrep/rsync/zip/unzip and
-    internet access, and lives at most 10 minutes. Install anything else with
-    ``apt-get``. The owner has full command access; use it for inspection and
-    for reading downloaded files.
+    The primary backend is hypervm.sh: each call boots a fresh Ubuntu VM, nothing
+    carries over, and the VM lives at most 10 minutes, so put multi-step work in
+    one command with ``&&`` or a heredoc. When hypervm.sh is busy or unreachable
+    and a fallback host is configured, the command runs there instead on a shell
+    kept open between calls (closed after the configured idle period), so state
+    such as downloaded files and installed packages does persist in that case.
+    The reply names which backend ran it. Both are root with internet access;
+    install anything missing with the system package manager.
 
     Args:
         command: Shell command to run, e.g. "ls -la /root && df -h".
@@ -92,6 +100,37 @@ async def sandbox_exec(
     return await _run(ctx, command)
 
 
+async def sandbox_keepalive(
+    ctx: RunContext[datatype.ContextDeps], minutes: int = 0
+) -> str:
+    """Show or change how long the fallback sandbox shell stays alive.
+
+    hypervm.sh kills its VM after 10 minutes and cannot be configured, so this
+    only affects the fallback host. The window counts from the last command and
+    defaults to 60 minutes.
+
+    Args:
+        minutes: Idle minutes to keep the shell after the last use. Use 0 to
+            show the current setting, or -1 to reset it to the configured default.
+    """
+    if not _is_owner(ctx):
+        return "Chỉ owner của bot mới được đổi cấu hình sandbox."
+    if minutes == 0:
+        info = sandbox_session.status()
+        return (
+            f"Giữ shell dự phòng: {info['idle_minutes']} phút sau lần dùng cuối"
+            f"{' (override)' if info['idle_overridden'] else ' (mặc định)'}.\n"
+            f"Shell hiện tại: {'đang mở' if info['shell_open'] else 'chưa mở'}.\n"
+            "Dùng minutes=-1 để trả về mặc định."
+        )
+    if minutes < 0:
+        value = sandbox_session.reset_idle_minutes()
+        return f"Đã trả thời gian giữ shell về mặc định: {value} phút."
+    value = sandbox_session.set_idle_minutes(minutes)
+    return f"Từ giờ shell dự phòng được giữ {value} phút kể từ lần dùng cuối."
+
+
 __all__ = [
     "sandbox_exec",
+    "sandbox_keepalive",
 ]

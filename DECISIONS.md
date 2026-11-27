@@ -283,3 +283,36 @@
 - **Cân nhắc & Loại bỏ**:
   - *Chỉ tăng timeout*: loại bỏ — 180s đã dài; nguyên nhân là nén history lặp lại, tăng timeout chỉ làm chậm phản hồi lỗi.
   - *Hiện trace cho mọi người*: loại bỏ — lộ tên model và cấu trúc nội bộ trong group.
+
+
+## 2026-11-27: Giữ VM lâu hơn, thêm server dự phòng
+
+### Bối cảnh đo được, không phải suy đoán
+Yêu cầu: giữ VM sống 60 phút tính từ lần dùng cuối, config được qua cài đặt/lệnh/agent.
+
+Tôi dựng một script giữ một shell SSH mở trên hypervm.sh và ping mỗi 30s:
+
+```
+t=607s alive: PING_606
+t=638s DIED TimeoutError
+```
+
+VM bị nền tảng giết ở ~638s. Đây là giới hạn cứng của hypervm.sh, không phải thiếu cấu hình. Vì vậy **không có cách nào** giữ VM hypervm 60 phút — hứa hẹn điều đó sẽ là nói dối.
+
+### Quyết định
+Hai backend, thử theo thứ tự:
+1. **hypervm.sh** (chính): one-shot như cũ, đúng bản chất dịch vụ.
+2. **Server dự phòng** (tuỳ chọn, `agent_sandbox_fallback_host`): máy thật, giữ **một shell thường trực** giữa các lần gọi, đóng sau `agent_sandbox_idle_minutes` (mặc định 60) tính từ lần dùng cuối.
+
+`run_script` thử chính trước; nếu chính ném `VmBusy`/`SandboxUnavailable`/`TimeoutError`/`OSError` và có fallback thì chạy trên fallback. **`LocalTargetRefused` không bao giờ fallback** — đó là guard an toàn, không phải lỗi tạm thời.
+
+### Cân nhắc & Loại bỏ
+- *Tăng timeout hypervm lên 60 phút*: **không thể** — đã đo, VM chết ở 638s bất kể kết nối còn mở.
+- *Mở lại VM hypervm định kỳ và giả lập "session"*: loại bỏ — mỗi VM mới là máy mới, state mất; "giữ VM sống" sẽ thành lời nói dối. Muốn state thì phải có máy thật.
+- *Chỉ dùng server cũ, bỏ hypervm*: loại bỏ — hypervm là sandbox cách ly, dùng cho việc không tin cậy; server cũ là máy thật của owner.
+- *Lưu cấu hình giữ shell vào DB*: loại bỏ — đây là thiết lập vận hành, `settings.toml` là nguồn; `/sandbox` override runtime chỉ sống tới restart, đủ cho "ra lệnh cho bot".
+- *Fallback im lặng*: loại bỏ — câu trả lời ghi rõ backend nào đã chạy, để owner biết lệnh chạy trên máy nào.
+- *Dùng `exit` để lấy mã lỗi trong test*: loại bỏ sau khi thử — `exit` giết luôn shell thường trực; code báo lỗi rõ và lần sau tự mở shell mới (đã có test). Test dùng subshell `(exit 7)`.
+
+### Bảo mật
+Guard `assert_remote_host` áp cho **cả hai** backend. Kiểm chứng live: `127.0.0.2` và `hypervm.invalid` đều bị từ chối trước khi kết nối.

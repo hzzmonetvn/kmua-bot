@@ -1,18 +1,16 @@
-"""One-shot SSH execution on a disposable hypervm.sh VM.
+"""Remote command execution for the owner-only sandbox tools.
 
-``ssh new@hypervm.sh`` boots a fresh Firecracker microVM per connection. The VM
-dies when the connection closes, so there is nothing to keep alive between tool
-calls: every call gets its own machine. That shapes the whole module.
+Two backends, tried in order:
 
-Constraints that come from hypervm.sh itself, not from us:
+1. **hypervm.sh** (primary). Each connection boots a fresh Firecracker microVM
+   that is killed when the connection closes, and the platform kills it after
+   10 minutes regardless. Measured: a shell held open died at 638 s. So there is
+   nothing to keep alive here; every call is one shot.
+2. **A fallback SSH host** (optional). A normal machine where a shell process can
+   be kept open between calls, so working state survives. The shell is closed
+   after ``agent_sandbox_idle_minutes`` of no use, counted from the last call.
 
-- A VM lives 10 minutes at most, one core, 512 MB RAM, 8 GB disk.
-- One VM per network at a time. Calls must be serialised or the second one is
-  refused while the first is still running.
-- Nothing carries over between two connections, so multi-step work has to be
-  sent as one script.
-
-The guard that commands never run on the bot's own machine lives here: the
+The guard that commands never run on the bot's own machine lives here: every
 target is resolved and refused when it points back at this host.
 """
 
@@ -31,7 +29,7 @@ from waku.logger import logger
 
 _CONNECT_TIMEOUT = 20
 _VM_MAX_SECONDS = 600
-_RUNNING_MARKER = "__WAKU_VM_RUNNING__"
+_SHELL_READY_TIMEOUT = 15
 
 
 class SandboxUnavailable(RuntimeError):
@@ -51,6 +49,7 @@ class SandboxResult:
     exit_status: int
     output: str
     elapsed: float
+    backend: str = "hypervm"
 
 
 def _local_addresses() -> set[str]:
@@ -96,26 +95,49 @@ def assert_remote_host(host: str) -> None:
             )
 
 
-def _connect_kwargs() -> dict[str, object]:
-    if not app_config.agent_sandbox_host:
-        raise SandboxUnavailable("agent_sandbox_host chưa được cấu hình.")
-    assert_remote_host(app_config.agent_sandbox_host)
+def _kwargs_for(host: str, port: int, user: str, password: str, key_path: str) -> dict[str, object]:
+    if not host:
+        raise SandboxUnavailable("host sandbox chưa được cấu hình.")
+    assert_remote_host(host)
     kwargs: dict[str, object] = {
-        "host": app_config.agent_sandbox_host,
-        "port": app_config.agent_sandbox_port,
-        "username": app_config.agent_sandbox_user,
+        "host": host,
+        "port": port,
+        "username": user,
         "known_hosts": None,
         "connect_timeout": _CONNECT_TIMEOUT,
     }
-    if app_config.agent_sandbox_key_path:
-        kwargs["client_keys"] = [app_config.agent_sandbox_key_path]
-        if app_config.agent_sandbox_password:
-            kwargs["password"] = app_config.agent_sandbox_password
-    elif app_config.agent_sandbox_password:
-        kwargs["password"] = app_config.agent_sandbox_password
+    if key_path:
+        kwargs["client_keys"] = [key_path]
+        if password:
+            kwargs["password"] = password
+    elif password:
+        kwargs["password"] = password
     # Otherwise fall back to the SSH agent and ~/.ssh defaults, which is what
     # hypervm.sh expects: it accepts any key and only needs one to identify you.
     return kwargs
+
+
+def _primary_kwargs(toolchains: str = "") -> dict[str, object]:
+    user = app_config.agent_sandbox_user or "new"
+    if toolchains:
+        user = f"{user}+{toolchains}"
+    return _kwargs_for(
+        app_config.agent_sandbox_host,
+        app_config.agent_sandbox_port,
+        user,
+        app_config.agent_sandbox_password,
+        app_config.agent_sandbox_key_path,
+    )
+
+
+def _fallback_kwargs() -> dict[str, object]:
+    return _kwargs_for(
+        app_config.agent_sandbox_fallback_host,
+        app_config.agent_sandbox_fallback_port,
+        app_config.agent_sandbox_fallback_user or "root",
+        app_config.agent_sandbox_fallback_password,
+        app_config.agent_sandbox_fallback_key_path,
+    )
 
 
 @dataclass
@@ -147,28 +169,47 @@ def _explain_refusal(stderr: str) -> str | None:
     return None
 
 
-async def run_script(
-    script: str,
-    timeout: int = 120,
-    *,
-    toolchains: str = "",
+async def _run_one_shot(
+    script: str, timeout: int, kwargs: dict[str, object], backend: str
 ) -> SandboxResult:
-    """Run a shell script on a fresh VM and return its exit status and output.
-
-    ``script`` is piped to the VM's shell on stdin, so multi-line work keeps its
-    state inside the single connection. ``toolchains`` selects the hypervm.sh
-    profile (``py``, ``js``, ``rs``, ``alpine``, or a ``+``-joined combination).
-    """
-    if not script.strip():
-        raise SandboxUnavailable("script không được để trống.")
-    effective = _vm_timeout(timeout)
-    username = app_config.agent_sandbox_user or "new"
-    if toolchains:
-        username = f"{username}+{toolchains}"
-
-    kwargs = _connect_kwargs()
-    kwargs["username"] = username
     started = time.monotonic()
+    conn = await asyncssh.connect(**kwargs)
+    try:
+        process = await conn.create_process("sh -s", encoding="utf-8", term_type=None)
+        process.stdin.write(script)
+        await process.stdin.drain()
+        process.stdin.write_eof()
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(), timeout=timeout
+            )
+        except TimeoutError:
+            raise TimeoutError(
+                f"VM vượt quá {timeout}s nên đã bị đóng."
+            ) from None
+    finally:
+        conn.close()
+        await conn.wait_closed()
+
+    output = (stdout or "") + (stderr or "")
+    exit_status = process.exit_status if process.exit_status is not None else -1
+    if exit_status != 0:
+        refusal = _explain_refusal(stderr or "")
+        if refusal:
+            output = f"{output}\n[hypervm.sh] {refusal}"
+    elapsed = time.monotonic() - started
+    logger.info(
+        f"{backend} run finished in {elapsed:.1f}s "
+        f"(exit {exit_status}, {len(output)} chars)"
+    )
+    return SandboxResult(
+        exit_status=exit_status, output=output, elapsed=elapsed, backend=backend
+    )
+
+
+async def _run_primary(script: str, timeout: int, toolchains: str) -> SandboxResult:
+    effective = _vm_timeout(timeout)
+    kwargs = _primary_kwargs(toolchains)
 
     if _slot.lock.locked():
         waited = time.monotonic() - (_slot.busy_since or time.monotonic())
@@ -181,7 +222,7 @@ async def run_script(
     async with _slot.lock:
         _slot.busy_since = time.monotonic()
         try:
-            conn = await asyncssh.connect(**kwargs)
+            return await _run_one_shot(script, effective, kwargs, "hypervm")
         except asyncssh.PermissionDenied as e:
             raise VmBusy(
                 "hypervm.sh từ chối mở VM: có thể đang build toolchain hoặc network "
@@ -189,42 +230,226 @@ async def run_script(
             ) from e
         finally:
             _slot.busy_since = None
-        try:
-            process = await conn.create_process(
-                "sh -s", encoding="utf-8", term_type=None
-            )
-            process.stdin.write(script)
-            await process.stdin.drain()
-            process.stdin.write_eof()
-            try:
-                stdout, stderr = await asyncio.wait_for(
-                    process.communicate(), timeout=effective
-                )
-            except TimeoutError:
-                raise TimeoutError(
-                    f"VM vượt quá {effective}s (giới hạn cứng của hypervm.sh là "
-                    f"{_VM_MAX_SECONDS}s) nên đã bị đóng."
-                ) from None
-        finally:
-            conn.close()
-            await conn.wait_closed()
 
-    output = (stdout or "") + (stderr or "")
-    exit_status = process.exit_status if process.exit_status is not None else -1
-    if exit_status != 0:
-        refusal = _explain_refusal(stderr or "")
-        if refusal:
-            output = f"{output}\n[hypervm.sh] {refusal}"
-    logger.info(
-        f"VM run finished in {time.monotonic() - started:.1f}s "
-        f"(exit {exit_status}, {len(output)} chars)"
+
+@dataclass
+class _Shell:
+    """A shell kept open on the fallback host between calls."""
+
+    conn: asyncssh.SSHClientConnection
+    process: asyncssh.SSHClientProcess
+    last_used: float
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+_shell: _Shell | None = None
+_shell_lock = asyncio.Lock()
+
+
+def _idle_seconds() -> int:
+    return max(60, idle_minutes() * 60)
+
+
+# Runtime override for the idle window, set by /sandbox or the agent tool.
+# settings.toml is the persistent value; this only lasts until restart.
+_idle_minutes_override: int | None = None
+
+
+def idle_minutes() -> int:
+    """Idle minutes before the fallback shell closes, from last use."""
+    if _idle_minutes_override is not None:
+        return _idle_minutes_override
+    return max(1, app_config.agent_sandbox_idle_minutes)
+
+
+def set_idle_minutes(minutes: int) -> int:
+    """Override the idle window at runtime and return the value now in effect."""
+    global _idle_minutes_override
+    if minutes < 1:
+        raise ValueError("idle minutes phải >= 1")
+    _idle_minutes_override = minutes
+    logger.info(f"Fallback shell idle window set to {minutes} minutes.")
+    return minutes
+
+
+def reset_idle_minutes() -> int:
+    """Drop the runtime override and return the configured value."""
+    global _idle_minutes_override
+    _idle_minutes_override = None
+    return idle_minutes()
+
+
+def status() -> dict[str, object]:
+    """Describe the sandbox backends and the live fallback shell."""
+    shell = _shell
+    return {
+        "primary_host": app_config.agent_sandbox_host,
+        "primary_user": app_config.agent_sandbox_user,
+        "fallback_host": app_config.agent_sandbox_fallback_host,
+        "fallback_user": app_config.agent_sandbox_fallback_user,
+        "idle_minutes": idle_minutes(),
+        "idle_overridden": _idle_minutes_override is not None,
+        "shell_open": shell is not None and not shell.conn.is_closed(),
+        "shell_idle_seconds": (
+            int(time.monotonic() - shell.last_used)
+            if shell is not None and not shell.conn.is_closed()
+            else None
+        ),
+    }
+
+
+async def _close_shell() -> None:
+    global _shell
+    shell, _shell = _shell, None
+    if shell is None:
+        return
+    try:
+        shell.process.stdin.write("exit\n")
+        await shell.process.stdin.drain()
+    except Exception:
+        pass
+    try:
+        shell.conn.close()
+        await shell.conn.wait_closed()
+    except Exception:
+        pass
+    logger.info("Closed idle fallback shell.")
+
+
+async def _open_shell() -> _Shell:
+    global _shell
+    conn = await asyncssh.connect(**_fallback_kwargs())
+    process = await conn.create_process("sh", encoding="utf-8", term_type=None)
+    # Merge stderr into stdout so nothing is lost, and make the shell report
+    # each command's exit code against a unique end marker.
+    process.stdin.write(
+        "PS1=''; exec 2>&1; set -o pipefail 2>/dev/null || true; printf 'READY\\n'\n"
     )
-    return SandboxResult(exit_status=exit_status, output=output, elapsed=time.monotonic() - started)
+    await process.stdin.drain()
+    try:
+        line = await asyncio.wait_for(process.stdout.readline(), _SHELL_READY_TIMEOUT)
+    except TimeoutError:
+        conn.close()
+        raise SandboxUnavailable(
+            "Fallback shell không phản hồi sau khi kết nối."
+        ) from None
+    if line.strip() != "READY":
+        conn.close()
+        raise SandboxUnavailable(
+            f"Fallback shell trả về dữ liệu bất thường: {line.strip()!r}"
+        )
+    _shell = _Shell(conn=conn, process=process, last_used=time.monotonic())
+    logger.info("Opened persistent fallback shell.")
+    return _shell
+
+
+async def _run_fallback(script: str, timeout: int) -> SandboxResult:
+    started = time.monotonic()
+    async with _shell_lock:
+        shell = _shell
+        if shell is not None and (
+            shell.conn.is_closed() or time.monotonic() - shell.last_used > _idle_seconds()
+        ):
+            await _close_shell()
+            shell = None
+        if shell is None:
+            shell = await _open_shell()
+
+        marker = f"__WAKU_DONE_{time.monotonic_ns()}__"
+        async with shell.lock:
+            try:
+                shell.process.stdin.write(f"{script}\n")
+                shell.process.stdin.write(f"echo \"{marker}:$?\"\n")
+                await shell.process.stdin.drain()
+            except (ConnectionError, OSError) as e:
+                await _close_shell()
+                raise SandboxUnavailable(
+                    f"Fallback shell đã đóng khi gửi lệnh: {e.__class__.__name__}: {e}"
+                ) from e
+
+            chunks: list[str] = []
+            exit_status = -1
+            try:
+                while True:
+                    line = await asyncio.wait_for(
+                        shell.process.stdout.readline(), timeout
+                    )
+                    if not line:
+                        await _close_shell()
+                        raise SandboxUnavailable(
+                            "Fallback shell đóng giữa chừng, không có kết quả."
+                        )
+                    # The marker can land on the same line as unterminated
+                    # output, so split around it rather than matching the line.
+                    if marker in line:
+                        before, _, code = line.partition(marker + ":")
+                        if before:
+                            chunks.append(before)
+                        exit_status = int(code.strip())
+                        break
+                    chunks.append(line)
+            except TimeoutError:
+                await _close_shell()
+                raise TimeoutError(
+                    f"Lệnh vượt quá {timeout}s trên fallback shell nên shell đã bị đóng."
+                ) from None
+            finally:
+                shell.last_used = time.monotonic()
+
+    output = "".join(chunks)
+    elapsed = time.monotonic() - started
+    logger.info(
+        f"fallback run finished in {elapsed:.1f}s (exit {exit_status}, {len(output)} chars)"
+    )
+    return SandboxResult(
+        exit_status=exit_status, output=output, elapsed=elapsed, backend="fallback"
+    )
+
+
+def _fallback_configured() -> bool:
+    return bool(app_config.agent_sandbox_fallback_host)
+
+
+async def run_script(
+    script: str,
+    timeout: int = 120,
+    *,
+    toolchains: str = "",
+) -> SandboxResult:
+    """Run a shell script on the sandbox and return its exit status and output.
+
+    Tries the primary hypervm.sh VM first. If it refuses or cannot be reached
+    and a fallback host is configured, the script runs there instead, on a shell
+    that is kept open between calls.
+    """
+    if not script.strip():
+        raise SandboxUnavailable("script không được để trống.")
+
+    primary_error: Exception | None = None
+    try:
+        return await _run_primary(script, timeout, toolchains)
+    except LocalTargetRefused:
+        raise
+    except (SandboxUnavailable, TimeoutError, OSError, asyncssh.Error) as e:
+        primary_error = e
+
+    if not _fallback_configured():
+        raise primary_error
+    logger.warning(
+        f"Primary sandbox failed ({primary_error.__class__.__name__}: {primary_error}); "
+        "using fallback host."
+    )
+    return await _run_fallback(script, timeout)
 
 
 async def run_command(command: str, timeout: int = 120) -> SandboxResult:
-    """Run a single shell command on a fresh VM."""
+    """Run a single shell command on the sandbox."""
     return await run_script(command, timeout)
+
+
+async def close() -> None:
+    """Close the fallback shell, if one is open."""
+    await _close_shell()
 
 
 __all__ = [
@@ -233,6 +458,11 @@ __all__ = [
     "SandboxUnavailable",
     "VmBusy",
     "assert_remote_host",
+    "close",
+    "idle_minutes",
+    "reset_idle_minutes",
     "run_command",
     "run_script",
+    "set_idle_minutes",
+    "status",
 ]

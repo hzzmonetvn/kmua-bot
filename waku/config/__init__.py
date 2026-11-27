@@ -176,6 +176,8 @@ class _AppConfig(pydantic.BaseModel):
     # Remote sandbox used by the owner-only exec and file-reading tools.
     # Defaults target hypervm.sh: any SSH key works, the login user is "new",
     # and every connection boots a fresh disposable VM.
+    # Primary sandbox: hypervm.sh boots a fresh disposable VM per connection.
+    # Its VMs are killed after 10 minutes, measured, so they cannot be kept alive.
     agent_sandbox_host: str = "hypervm.sh"
     agent_sandbox_port: int = 22
     agent_sandbox_user: str = "new"
@@ -183,6 +185,17 @@ class _AppConfig(pydantic.BaseModel):
     agent_sandbox_key_path: str = ""
     agent_sandbox_timeout: int = 120
     agent_sandbox_output_max_chars: int = 12000
+
+    # Fallback sandbox: a real machine with a persistent shell, so state survives
+    # between calls. Used when the primary refuses or is unreachable, and it is
+    # the only backend where "keep the shell alive" means anything.
+    agent_sandbox_fallback_host: str = ""
+    agent_sandbox_fallback_port: int = 22
+    agent_sandbox_fallback_user: str = "root"
+    agent_sandbox_fallback_password: str = ""
+    agent_sandbox_fallback_key_path: str = ""
+    # Idle minutes before a fallback shell is closed. Counted from last use.
+    agent_sandbox_idle_minutes: int = 60
     agent_upload_dir: Path = Path("/waku/data/agent-exports")
     agent_multimodal_inputs: list[str] = [
         "photo",

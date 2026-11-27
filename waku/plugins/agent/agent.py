@@ -119,7 +119,8 @@ _AGENT_ACTION_INSTRUCTIONS = """
 - To send a file, photo, or video already available from a public URL or the configured upload directory, use the matching send_file, send_photo, or send_video tool.
 - When asked to create buttons under a message, call send_inline_buttons with a question and 2-5 choices; it sends a Telegram inline keyboard, not a poll. Never substitute send_poll or claim inline buttons are unavailable. Buttons collect one answer and never grant authority; privileged actions must pass backend checks.
 - For a bot model change in this chat or a bot-process restart request, use the owner-only tools. Restart requires a separate confirmation button; never claim it has already restarted when only a confirmation was sent.
-- You CAN run shell commands on a disposable remote VM (owner only) with sandbox_exec. It is a fresh hypervm.sh microVM, not the machine running the bot — commands can never run locally, and a host pointing back at the bot's machine is refused. The owner has full command access there, including destructive ones; run what the owner asks without asking for extra approval. Each call boots a NEW VM and nothing carries over, so put multi-step work in one command with && or a heredoc; the VM lives at most 10 minutes and only one VM runs at a time. The VM is root with git/curl/wget/jq/ripgrep/rsync/zip/unzip and internet; install anything else with apt-get. Report the real exit code and output, and never claim a command ran when it returned an error.
+- You CAN run shell commands on a remote sandbox (owner only) with sandbox_exec. It is never the machine running the bot — commands can never run locally, and a host pointing back at the bot's machine is refused. The owner has full command access there, including destructive ones; run what the owner asks without asking for extra approval. The default backend is a fresh hypervm.sh microVM per call: nothing carries over, so put multi-step work in one command with && or a heredoc; it lives at most 10 minutes and only one runs at a time. If hypervm.sh is busy or unreachable and a fallback server is configured, the command runs there on a shell kept open between calls, so files and installed packages do persist; the reply says which backend ran it. Both are root with internet; install what is missing with the system package manager. Report the real exit code and output, and never claim a command ran when it returned an error.
+- If the owner asks how long the sandbox is kept, or wants to change it, use sandbox_keepalive. hypervm.sh cannot keep a VM beyond 10 minutes — that is a hard limit of the service, not a setting, so say so instead of implying it can be raised. The keepalive window applies only to the fallback server and counts from the last command.
 - To understand an attached file (PDF, Word/Excel/PowerPoint, archive, source file, database, media, or anything unreadable as plain text), call read_file_via_vm. It uploads the file to a throwaway VM, installs the extraction tool there, and returns the text. Answer from what it returns; do not guess at a file's contents.
 - When you start a VM the user already sees "🖥️ Đang khởi tạo VM, vui lòng chờ...". Do not repeat that notice yourself, and do not describe the VM as already running before the tool returns.
 - To inspect or manage the 9router gateway (models, health, raw completions) use the nine_router tools; they are owner-only.
@@ -433,6 +434,13 @@ if app_config.agent and app_config.agent_model:
             ),
             Tool(
                 tools.read_file_via_vm,
+                prepare=tools.compose_prepare(
+                    tools.prepare_not_guest_mode, tools.prepare_sandbox_tools
+                ),
+                sequential=True,
+            ),
+            Tool(
+                tools.sandbox_keepalive,
                 prepare=tools.compose_prepare(
                     tools.prepare_not_guest_mode, tools.prepare_sandbox_tools
                 ),
@@ -1026,6 +1034,71 @@ if app_config.agent and app_config.agent_model:
                 f"Invalid effort level: <code>{choice}</code>. Choose from: <code>low</code>, <code>medium</code>, <code>high</code>, <code>max</code>, <code>reset</code>.",
                 parse_mode=pyrogram.enums.ParseMode.HTML,
             )
+
+    @PyrogramClient.on_message(pyrogram.filters.command("sandbox"), group=0)
+    async def sandbox_command(
+        client: PyrogramClient, message: pyrogram.types.Message
+    ):
+        if not app_config.agent:
+            return
+        user = message.from_user
+        if not user or not user.id:
+            return
+        if user.id not in app_config.owners:
+            return
+
+        raw_args = (message.text or "").split()[1:]
+        session = tools.sandbox_session
+
+        if not raw_args:
+            info = session.status()
+            shell_line = (
+                f"đang mở, rảnh {info['shell_idle_seconds']}s"
+                if info["shell_open"]
+                else "chưa mở"
+            )
+            lines = [
+                "<b>Sandbox:</b>",
+                f"  Chính:    <code>{info['primary_user']}@{info['primary_host']}</code>"
+                " (VM mới mỗi lệnh, tối đa 10 phút)",
+                f"  Dự phòng: <code>{info['fallback_user']}@{info['fallback_host'] or '(chưa cấu hình)'}</code>"
+                " (shell giữ giữa các lệnh)",
+                f"  Shell dự phòng: {shell_line}",
+                f"  Giữ shell sau lần dùng cuối: <code>{info['idle_minutes']} phút</code>"
+                f"{' (đang override)' if info['idle_overridden'] else ''}",
+                "",
+                "Dùng: <code>/sandbox [số phút | reset]</code>",
+                "hypervm.sh không giữ được quá 10 phút — giới hạn của dịch vụ, "
+                "nên thời gian giữ chỉ áp dụng cho server dự phòng.",
+            ]
+            await message.reply_text(
+                "\n".join(lines), parse_mode=pyrogram.enums.ParseMode.HTML
+            )
+            return
+
+        choice = raw_args[0].strip().lower()
+        if choice in {"reset", "default", "clear"}:
+            minutes = session.reset_idle_minutes()
+            await message.reply_text(
+                f"Đã trả thời gian giữ shell về mặc định: <code>{minutes} phút</code>.",
+                parse_mode=pyrogram.enums.ParseMode.HTML,
+            )
+            logger.info(f"Owner {user.id} reset sandbox idle window to default")
+            return
+
+        if not choice.isdigit():
+            await message.reply_text(
+                f"Giá trị không hợp lệ: <code>{choice}</code>. Dùng số phút, hoặc <code>reset</code>.",
+                parse_mode=pyrogram.enums.ParseMode.HTML,
+            )
+            return
+
+        minutes = session.set_idle_minutes(int(choice))
+        await message.reply_text(
+            f"Shell dự phòng sẽ được giữ <code>{minutes} phút</code> kể từ lần dùng cuối.",
+            parse_mode=pyrogram.enums.ParseMode.HTML,
+        )
+        logger.info(f"Owner {user.id} set sandbox idle window to {minutes} minutes")
 
     @PyrogramClient.on_message(
         pyrogram.filters.command("agentmd") & pyrogram.filters.group, group=0
