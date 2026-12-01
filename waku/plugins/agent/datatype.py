@@ -145,6 +145,10 @@ class ContextDeps:
     tools_called_this_turn: set[str] = field(default_factory=set)
     guest_replied: bool = False
     callback_user: User | None = None
+    # One editable "what the bot is doing" message per turn, so a slow tool
+    # reads as progress instead of a hang.
+    status_message_id: int | None = None
+    status_last_edit: float = 0.0
 
     @property
     def is_guest_mode(self) -> bool:

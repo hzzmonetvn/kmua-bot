@@ -11,6 +11,7 @@ from .code_repo import (
 from .control import *  # noqa: F403
 from .db import *  # noqa: F403
 from .file_reader import *  # noqa: F403
+from .github import *  # noqa: F403
 from .image import *  # noqa: F403
 from .media import *  # noqa: F403
 from .nine_router import *  # noqa: F403

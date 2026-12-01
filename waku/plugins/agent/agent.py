@@ -12,6 +12,7 @@ from pydantic_ai import (
     Tool,
 )
 from pydantic_ai.common_tools.duckduckgo import DuckDuckGoSearchTool
+from pydantic_ai.toolsets import FunctionToolset
 from pyrogram import filters
 from pyrogram.client import Client as PyrogramClient
 
@@ -37,6 +38,7 @@ from .runner import (
     set_chat_prompt_override,
 )
 from .simple_reply import bot_reply_if_enabled
+from .tool_status import StatusReportingToolset
 from .tools.mcp import build_mcp_tools
 from .whitelist import is_chat_allowed
 
@@ -113,9 +115,39 @@ _OMNIROUTE_SECURITY_INSTRUCTIONS = """
 """.strip()
 
 
+_WORK_DISCIPLINE_INSTRUCTIONS = """
+[How to work — this section is about effort, not personality]
+Your tone is set elsewhere; this is about not being lazy. Being entertaining is
+no excuse for being wrong or vague.
+
+1. If a request depends on facts you are not certain of — a release, a version,
+   a price, a date, a named person, a library API, current news — call websearch
+   FIRST and answer from what it returns. Do not answer from memory and do not
+   say "I think". Cite the source URLs you actually used.
+2. After a search, if the snippet is not enough to answer confidently, open the
+   most promising URL with webfetch and read it. One search plus one read beats
+   three guesses.
+3. If a request needs a file understood, use read_file_via_vm. Never describe a
+   file's contents you have not extracted.
+4. For multi-step work, actually do every step. Do not stop at the first step
+   and ask the user to continue, do not say "bạn có thể tự làm", and do not
+   summarise what you *would* do instead of doing it.
+5. Do not refuse or hedge because a task looks long. If it needs several tool
+   calls, make them. If a tool fails, report the real error and try one
+   different approach before giving up.
+6. When you are unsure which of two approaches is right, pick the one that
+   gathers evidence first, then act on what you find.
+7. Never invent a URL, a file's contents, a command's output, or a search
+   result. If you did not call the tool, you do not know the answer.
+8. Keep the final answer tight: what you found, what it means, and what to do
+   next. No filler, no restating the question.
+""".strip()
+
+
 _AGENT_ACTION_INSTRUCTIONS = """
 [Available actions]
-- When the user asks for current information, use websearch and webfetch if enabled; do not invent search results or expose internal credentials.
+- When the user asks for current information, call websearch first, then webfetch the best result if you need detail. Do not invent search results or expose internal credentials.
+- For anything on GitHub, the bot has its own dedicated account: github_whoami, github_list_repos, github_read_file, github_search_code, github_list_issues, github_create_issue. Use them instead of guessing at a repo's contents. They are owner-only and appear only when the account is configured.
 - To send a file, photo, or video already available from a public URL or the configured upload directory, use the matching send_file, send_photo, or send_video tool.
 - When asked to create buttons under a message, call send_inline_buttons with a question and 2-5 choices; it sends a Telegram inline keyboard, not a poll. Never substitute send_poll or claim inline buttons are unavailable. Buttons collect one answer and never grant authority; privileged actions must pass backend checks.
 - For a bot model change in this chat or a bot-process restart request, use the owner-only tools. Restart requires a separate confirmation button; never claim it has already restarted when only a confirmation was sent.
@@ -169,7 +201,7 @@ async def _resolve_instructions(chat_id: int | None, is_group_chat: bool) -> str
         if prompt_override:
             instructions = prompt_override
     base = _with_group_moderation_instructions(instructions, is_group_chat)
-    return f"{base}\n\n{_OMNIROUTE_SECURITY_INSTRUCTIONS}\n\n{_AGENT_ACTION_INSTRUCTIONS}\n\n{_REA_SKILL_INSTRUCTIONS}"
+    return f"{base}\n\n{_WORK_DISCIPLINE_INSTRUCTIONS}\n\n{_OMNIROUTE_SECURITY_INSTRUCTIONS}\n\n{_AGENT_ACTION_INSTRUCTIONS}\n\n{_REA_SKILL_INSTRUCTIONS}"
 
 
 def _get_bot_user_wake_lock(user_id: int) -> asyncio.Lock:
@@ -254,11 +286,7 @@ if app_config.agent and app_config.agent_model:
         if not app_config.agent_struct_model
         else provider.make_chat_model(app_config.agent_struct_model)
     )
-    agent = Agent(
-        model=model,
-        # instructions=app_config.agent_prompt,
-        output_type=[str, datatype.EndTurn],
-        tools=[
+    _agent_toolset = StatusReportingToolset(FunctionToolset([
             Tool(tools.send_inline_buttons, prepare=tools.prepare_not_guest_mode),
             Tool(tools.get_chat_info, prepare=tools.prepare_group_tools),
             Tool(
@@ -309,6 +337,13 @@ if app_config.agent and app_config.agent_model:
                     tools.prepare_not_guest_mode, tools.prepare_image_edit_tools
                 ),
             ),
+            # GitHub tools for the bot's own dedicated account
+            Tool(tools.github_whoami, prepare=tools.prepare_github_tools),
+            Tool(tools.github_list_repos, prepare=tools.prepare_github_tools),
+            Tool(tools.github_read_file, prepare=tools.prepare_github_tools),
+            Tool(tools.github_search_code, prepare=tools.prepare_github_tools),
+            Tool(tools.github_list_issues, prepare=tools.prepare_github_tools),
+            Tool(tools.github_create_issue, prepare=tools.prepare_github_tools),
             Tool(
                 tools.webfetch,
                 prepare=tools.compose_prepare(
@@ -457,7 +492,13 @@ if app_config.agent and app_config.agent_model:
                 ),
             ),
             *build_mcp_tools(app_config.agent_mcp_servers),
-        ],
+        ]))
+    # Rebuild the agent so every tool call can report progress: Tool(...) list
+    # goes into a FunctionToolset, which the status wrapper observes.
+    agent = Agent(
+        model=model,
+        output_type=[str, datatype.EndTurn],
+        toolsets=[_agent_toolset],
         deps_type=datatype.ContextDeps,
         history_processors=[history_processor],
         tool_retries=5,

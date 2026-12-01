@@ -213,6 +213,17 @@ async def prepare_owner_control_tools(
     return tool_def if _verified_owner(ctx) else None
 
 
+async def prepare_github_tools(
+    ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    """Show GitHub tools ONLY to the bot owner, and only when a token is set."""
+    if not app_config.agent_github_token:
+        return None
+    if await prepare_owner_control_tools(ctx, tool_def) is None:
+        return None
+    return tool_def
+
+
 async def prepare_nine_router_tools(
     ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition
 ) -> ToolDefinition | None:

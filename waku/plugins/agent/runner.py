@@ -31,7 +31,7 @@ from waku.common.memory_store import memttlcache
 from waku.config import app_config
 from waku.i18n import i18n
 from waku.logger import logger
-from waku.plugins.agent import datatype, provider, state
+from waku.plugins.agent import datatype, provider, state, status
 from waku.plugins.agent.datatype import EndTurn
 from waku.plugins.agent.output import StreamingOutput, TypingKeepAlive, reply_output
 from waku.plugins.agent.prompt import check_needs_multimodal
@@ -523,6 +523,9 @@ async def _run_agent_impl(
         finally:
             if ctx is not None:
                 await ctx.__aexit__(None, None, None)
+            # The status message is a progress placeholder; remove it so the
+            # answer is not preceded by a stale "đang chạy…" line.
+            await status.clear_status(deps)
     except pydantic_ai.exceptions.UsageLimitExceeded:
         text = "Đã chạm giới hạn request, công cụ hoặc token cho lượt này. Hãy thử lại với yêu cầu ngắn hơn."
         if is_guest_mode:

@@ -173,6 +173,11 @@ class _AppConfig(pydantic.BaseModel):
     # 9router gateway (OpenAI-compatible). Replaces the OmniRoute admin API.
     agent_9router_api_url: str = "http://localhost:20128"
     agent_9router_token: str = ""
+    # Dedicated GitHub account for the bot. A fine-grained token limited to the
+    # bot's own repos keeps this separate from the operator's personal account.
+    agent_github_token: str = ""
+    agent_github_user: str = ""
+    agent_github_api_url: str = "https://api.github.com"
     # Remote sandbox used by the owner-only exec and file-reading tools.
     # Defaults target hypervm.sh: any SSH key works, the login user is "new",
     # and every connection boots a fresh disposable VM.

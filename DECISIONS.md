@@ -316,3 +316,36 @@ Hai backend, thử theo thứ tự:
 
 ### Bảo mật
 Guard `assert_remote_host` áp cho **cả hai** backend. Kiểm chứng live: `127.0.0.2` và `hypervm.invalid` đều bị từ chối trước khi kết nối.
+
+
+## 2026-12-01: Kỷ luật làm việc, thông báo khi dùng tool, tài khoản GitHub riêng
+
+### 1. Tách "cách nói" khỏi "cách làm"
+- **Vấn đề**: `agent_prompt` của sv29 chỉ định nghĩa tính cách; không có phần nào về việc phải tìm kiếm, phải đọc file, hay phải làm hết việc. Model lười là do **thiếu chỉ dẫn**, không phải do thiếu năng lực.
+- **Lựa chọn**: thêm khối `_WORK_DISCIPLINE_INSTRUCTIONS` độc lập, chèn **trước** các khối security/action. Nội dung: bắt buộc `websearch` với dữ kiện không chắc chắn, bắt buộc `read_file_via_vm` với file, cấm dừng giữa chừng rồi bảo user tự làm, cấm bịa URL/output.
+- **Cân nhắc & Loại bỏ**:
+  - *Sửa thẳng `agent_prompt` trong settings.toml*: loại bỏ — file đó là cấu hình per-deployment, và trộn tính cách với kỷ luật làm việc khiến hai thứ không thể sửa độc lập.
+  - *Nhồi vào `_AGENT_ACTION_INSTRUCTIONS`*: loại bỏ — khối đó liệt kê tool, không phải tiêu chuẩn làm việc; trộn vào thì khó đọc và dễ mất khi ai đó sửa danh sách tool.
+
+### 2. Thông báo trạng thái khi dùng tool
+- **Vấn đề**: VM boot + `apt-get install` mất 4-11 giây, tìm kiếm vài giây, tạo ảnh hàng chục giây. Chat im lặng không phân biệt được với treo.
+- **Lựa chọn**: `StatusReportingToolset` kế thừa `WrapperToolset`, ghi đè `call_tool` để phát `notify_tool_start`/`notify_tool_end`. Đây đúng là pattern thư viện khuyến nghị cho cross-cutting toolset behavior. Một tin nhắn **có thể sửa** mỗi lượt (`status_message_id` trên deps), sửa tối đa 2.5s/lần vì Telegram chặn sửa nhanh, xoá khi lượt kết thúc.
+- **Phạm vi**: bọc toàn bộ 56 tool nên không tool nào cần biết mình đang được báo cáo; không trùng lặp với logging sẵn có trong `runner`.
+- **Cân nhắc & Loại bỏ**:
+  - *Gắn thông báo riêng trong từng tool* (`sandbox.py`, `file_reader.py` đang làm): loại bỏ — lặp code và bỏ sót tool mới. Đã gỡ thông báo trùng trong `sandbox.py`.
+  - *Gửi tin nhắn mới cho mỗi tool*: loại bỏ — chat bị spam; sửa một tin giữ mạch hội thoại.
+  - *Sửa tin thông báo thành kết quả cuối*: loại bỏ — output có thể vượt giới hạn sửa tin Telegram.
+  - *Bọc toàn bộ `tools=[...]`*: **không khả thi** — `Agent(tools=...)` dựng toolset nội bộ không bọc được từ ngoài, nên phải chuyển sang `FunctionToolset([...])` + `toolsets=[...]`.
+
+### 3. GitHub: tài khoản riêng cho bot
+- **Lựa chọn**: 6 tool owner-only (`github_whoami`, `github_list_repos`, `github_read_file`, `github_search_code`, `github_list_issues`, `github_create_issue`) gọi REST API bằng `agent_github_token`. `prepare_github_tools` ẩn toàn bộ tool khi token trống, nên bot chưa cấu hình **không thể** vô tình hành động dưới danh nghĩa ai.
+- **Lý do tách tài khoản**: dùng token cá nhân của operator nghĩa là một prompt injection thành công có quyền ghi lên mọi repo cá nhân. Tài khoản riêng + fine-grained token giới hạn thiệt hại trong các repo của bot.
+- **Cân nhắc & Loại bỏ**:
+  - *Dùng chung token với 9router/operator*: loại bỏ — mức quyền quá rộng, không thu hồi được riêng.
+  - *Dùng GitHub App thay token*: để dành; token fine-grained đơn giản hơn và đủ cho nhu cầu hiện tại.
+  - *Cho mọi user dùng*: loại bỏ — ghi vào repo là hành động có thể phá hoại; giữ owner-only như sandbox.
+  - *Chỉ trả mã lỗi HTTP*: loại bỏ — trả nguyên body của GitHub để đọc được lý do (thiếu scope, repo private...).
+
+### 4. `websearch` đã có sẵn, không thêm mới
+- Phát hiện `DuckDuckGoSearchTool(DDGS())` đã đăng ký tên `websearch` và `agent_extra_tools` mặc định gồm `["websearch", "webfetch"]`. Tôi đã định thêm tool mới nhưng **gỡ bỏ** để tránh trùng tên.
+- **Cân nhắc & Loại bỏ**: *giữ tool tự viết*: loại bỏ — trùng tên `websearch`, và bản có sẵn đã dùng `anyio.to_thread` đúng cách.

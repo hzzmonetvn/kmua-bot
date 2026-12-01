@@ -116,6 +116,15 @@ agent_sticker_embed_dimensions = 64
 agent_9router_api_url = "http://localhost:20128"
 agent_9router_token = ""
 
+# Dedicated GitHub account for the bot (separate from your personal account).
+# Create a fine-grained token limited to the bot's own repositories:
+#   Settings > Developer settings > Personal access tokens > Fine-grained
+# Needed scopes: Contents (read), Issues (read/write), Metadata (read).
+# Leave empty to hide the GitHub tools entirely.
+agent_github_token = ""
+agent_github_user = "" # e.g. "sv29-bot"; shown by github_whoami
+agent_github_api_url = "https://api.github.com"
+
 # Remote sandbox for the owner-only sandbox_exec and read_file_via_vm tools.
 # Primary: hypervm.sh boots a fresh disposable microVM per SSH connection, any
 # SSH key works, and the login user is "new". Its VMs are killed after 10
