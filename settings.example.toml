@@ -106,6 +106,8 @@ manyacg_hybrid_search = true
 # - nomic/nomic-embed-text hoặc local/nomic-embed-text tùy tên provider của bạn
 
 agent_sticker_memory = true
+# 1.0 learns from every sticker posted in an allowed group; lower values sample.
+agent_sticker_memory_sample_rate = 1.0
 # agent_sticker_embed_model = "openai/text-embedding-3-small"
 agent_sticker_embed_dimensions = 64
 
