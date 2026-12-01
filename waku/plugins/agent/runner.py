@@ -526,8 +526,11 @@ async def _run_agent_impl(
             # The status message is a progress placeholder; remove it so the
             # answer is not preceded by a stale "đang chạy…" line.
             await status.clear_status(deps)
-    except pydantic_ai.exceptions.UsageLimitExceeded:
-        text = "Đã chạm giới hạn request, công cụ hoặc token cho lượt này. Hãy thử lại với yêu cầu ngắn hơn."
+    except pydantic_ai.exceptions.UsageLimitExceeded as e:
+        text = f"Lượt này chạm giới hạn sử dụng: {e}"
+        if user_id in app_config.owners and trace is not None:
+            detail = trace.describe(app_config.agent_run_timeout)
+            text = f"{text}\n\n{_format_agent_error_detail(TimeoutError(detail))}"
         if is_guest_mode:
             await reply_output(client, message, text, deps=deps)
         else:

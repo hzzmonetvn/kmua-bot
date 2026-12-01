@@ -224,9 +224,11 @@ class _AppConfig(pydantic.BaseModel):
     # This must be non-zero in production so a stuck provider/tool cannot keep
     # the per-user busy flag and Telegram typing status alive forever.
     agent_run_timeout: int = 180
-    agent_request_limit: int = 12
-    agent_tool_calls_limit: int = 20
-    agent_total_tokens_limit: int = 120000
+    # 0 disables the limit entirely. The hard deadline in agent_run_timeout is
+    # what stops a runaway turn; these caps are extra safety on top.
+    agent_request_limit: int = 0
+    agent_tool_calls_limit: int = 0
+    agent_total_tokens_limit: int = 0
     agent_user_cooldown_seconds: int = 3
     # Agent model helper call timeouts (seconds) - 0 means no timeout
     agent_model_timeout: int = 0  # Main model timeout (0 = no timeout)

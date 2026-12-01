@@ -26,7 +26,6 @@ from . import sandbox_session
 # Files above this are streamed to the VM in chunks rather than one base64 blob.
 _CHUNK_BYTES = 512 * 1024
 _MAX_FILE_BYTES = 64 * 1024 * 1024
-_BOOTING_NOTICE = "🖥️ Đang khởi tạo VM để đọc file, vui lòng chờ..."
 
 
 def _is_owner(ctx: RunContext[datatype.ContextDeps]) -> bool:
@@ -224,11 +223,6 @@ async def read_file_via_vm(
 
     file_name = document.file_name or f"upload-{document.file_id[:8]}"
     strategy = _classify(file_name, document.mime_type)
-
-    try:
-        await ctx.deps.client.send_message(ctx.deps.chat_id, _BOOTING_NOTICE)
-    except Exception as e:
-        logger.debug(f"Could not send VM booting notice: {e.__class__.__name__}: {e}")
 
     try:
         downloaded = await ctx.deps.client.download_media(

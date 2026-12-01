@@ -94,30 +94,10 @@ async def test_owner_commands_run_without_extra_gates(fake_run, command):
 
 
 @pytest.mark.asyncio
-async def test_booting_notice_is_sent_to_the_chat(fake_run):
+async def test_no_separate_booting_notice(fake_run):
+    # The status message (from StatusReportingToolset) is the single source of
+    # progress; the tool itself must not send an additional notice.
     ctx = _ctx()
-
-    await sandbox_exec(ctx, "ls")
-
-    ctx.deps.client.send_message.assert_awaited_once()
-    chat_id, text = ctx.deps.client.send_message.await_args.args
-    assert chat_id == -100123
-    assert "Đang khởi tạo VM" in text
-
-
-@pytest.mark.asyncio
-async def test_booting_notice_failure_does_not_break_the_run(fake_run):
-    ctx = _ctx()
-    ctx.deps.client.send_message = AsyncMock(side_effect=RuntimeError("flood wait"))
-
-    result = await sandbox_exec(ctx, "ls")
-
-    assert "output-here" in result
-
-
-@pytest.mark.asyncio
-async def test_non_owner_gets_no_booting_notice(fake_run):
-    ctx = _ctx(OWNER_ID + 1)
 
     await sandbox_exec(ctx, "ls")
 
@@ -125,6 +105,14 @@ async def test_non_owner_gets_no_booting_notice(fake_run):
 
 
 @pytest.mark.asyncio
+async def test_non_owner_gets_no_status_message(fake_run):
+    ctx = _ctx(OWNER_ID + 1)
+
+    await sandbox_exec(ctx, "ls")
+
+    ctx.deps.client.send_message.assert_not_awaited()
+
+
 async def test_empty_command_is_rejected(fake_run):
     result = await sandbox_exec(_ctx(), "   ")
 

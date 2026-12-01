@@ -26,8 +26,6 @@ from waku.logger import logger
 from .. import datatype
 from . import sandbox_session
 
-_BOOTING_NOTICE = "🖥️ Đang khởi tạo VM, vui lòng chờ..."
-
 
 def _is_owner(ctx: RunContext[datatype.ContextDeps]) -> bool:
     from .control import _verified_owner
@@ -40,17 +38,6 @@ def _truncate(text: str) -> str:
     if len(text) > limit:
         return text[:limit] + f"\n...[truncated at {limit} chars]"
     return text
-
-
-async def _notify_booting(ctx: RunContext[datatype.ContextDeps]) -> None:
-    """Tell the owner a VM is being created, without failing the turn if it cannot."""
-    message = ctx.deps.message
-    if message is None or not getattr(message, "id", None):
-        return
-    try:
-        await ctx.deps.client.send_message(ctx.deps.chat_id, _BOOTING_NOTICE)
-    except Exception as e:
-        logger.debug(f"Could not send VM booting notice: {e.__class__.__name__}: {e}")
 
 
 async def _run(ctx: RunContext[datatype.ContextDeps], command: str) -> str:
@@ -96,7 +83,6 @@ async def sandbox_exec(
         return "Chỉ owner của bot mới được chạy lệnh trên sandbox."
     if not command.strip():
         return "command không được để trống."
-    await _notify_booting(ctx)
     return await _run(ctx, command)
 
 

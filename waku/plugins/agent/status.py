@@ -22,8 +22,8 @@ _MAX_STATUS_CHARS = 300
 
 # Tool name -> (running text, done text). Anything not listed gets a generic line.
 _TOOL_LABELS: dict[str, tuple[str, str]] = {
-    "sandbox_exec": ("🖥️ Đang khởi tạo VM và chạy lệnh…", "🖥️ Đã chạy lệnh xong"),
-    "read_file_via_vm": ("📄 Đang tải file lên VM để đọc…", "📄 Đã đọc xong file"),
+    "sandbox_exec": ("🖥️ Khởi tạo VM rồi chạy: {arg}", "🖥️ Đã chạy xong: {arg}"),
+    "read_file_via_vm": ("📄 Đang đọc file trên VM…", "📄 Đã đọc xong file"),
     "websearch": ("🔎 Đang tìm kiếm: {arg}…", "🔎 Đã tìm kiếm xong"),
     "webfetch": ("🌐 Đang đọc trang web: {arg}…", "🌐 Đã đọc xong trang"),
     "generate_image": ("🎨 Đang tạo ảnh…", "🎨 Đã tạo xong ảnh"),
@@ -37,7 +37,7 @@ _TOOL_LABELS: dict[str, tuple[str, str]] = {
 _ARG_KEYS = ("query", "url", "command", "prompt", "question")
 
 
-def _short(value: str, limit: int = 60) -> str:
+def _short(value: str, limit: int = 120) -> str:
     value = " ".join(str(value).split())
     return value if len(value) <= limit else value[: limit - 1] + "…"
 
