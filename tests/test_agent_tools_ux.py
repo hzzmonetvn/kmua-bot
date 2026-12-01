@@ -7,6 +7,7 @@ from pydantic_ai import ModelRetry
 from waku.config import app_config
 from waku.plugins.agent import status
 from waku.plugins.agent.tools.github import (
+    github_account_instructions,
     github_create_issue,
     github_list_repos,
     github_whoami,
@@ -49,7 +50,9 @@ def _owners(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_first_tool_sends_a_status_message():
+@pytest.mark.parametrize("host, expected", [("hypervm.sh", "VM"), ("ssh.instabox.sh", "Instabox")])
+async def test_first_tool_sends_a_status_message(monkeypatch, host, expected):
+    monkeypatch.setattr(app_config, "agent_sandbox_host", host)
     deps = _deps()
 
     await status.notify_tool_start(deps, "sandbox_exec", {"command": "ls -la"})
@@ -57,7 +60,7 @@ async def test_first_tool_sends_a_status_message():
     deps.client.send_message.assert_awaited_once()
     chat_id, text = deps.client.send_message.await_args.args
     assert chat_id == deps.chat_id
-    assert "VM" in text
+    assert expected in text and "ls -la" in text
     assert deps.status_message_id == 555
 
 
@@ -130,6 +133,18 @@ async def test_clear_status_deletes_the_message():
 def gh_token(monkeypatch):
     monkeypatch.setattr(app_config, "agent_github_token", "ghp_test")
     monkeypatch.setattr(app_config, "agent_github_user", "sv29-bot")
+
+
+def test_github_identity_comes_from_current_config_without_the_token(monkeypatch, gh_token):
+    ctx = _ctx()
+    instructions = github_account_instructions(ctx)
+    assert "sv29-bot" in instructions
+    assert "github_whoami" in instructions
+    assert app_config.agent_github_token not in instructions
+    monkeypatch.setattr(app_config, "agent_github_user", "replacement-bot")
+    assert "replacement-bot" in github_account_instructions(ctx)
+    ctx.deps.user_id = 999
+    assert github_account_instructions(ctx) == ""
 
 
 @pytest.mark.asyncio

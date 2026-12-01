@@ -1,20 +1,4 @@
-"""Owner-only shell execution on a remote sandbox.
-
-The owner has full command access. There is no blocklist and no confirmation
-step: every command the owner asks for runs as-is.
-
-Two backends, tried in order: hypervm.sh (a fresh disposable VM per call, killed
-by the platform after 10 minutes) and an optional fallback host where a shell is
-kept open between calls and closed after a configurable idle period.
-
-The one invariant enforced here is *where* it runs. Commands only ever go over
-SSH to a configured sandbox host, and the transport refuses to connect when that
-host resolves back to this machine, so a misconfiguration cannot silently turn
-this into local execution.
-
-Because booting a VM takes a few seconds, the owner gets a "đang khởi tạo VM"
-notice first, which is then replaced by the result.
-"""
+"""Owner-only commands on the remote SSH sandbox; no local shell fallback."""
 
 from __future__ import annotations
 
@@ -57,6 +41,8 @@ async def _run(ctx: RunContext[datatype.ContextDeps], command: str) -> str:
     body = _truncate(result.output) if result.output.strip() else "(không có output)"
     if result.backend == "fallback":
         where = f"server dự phòng (shell giữ {sandbox_session.idle_minutes()} phút), {result.elapsed:.1f}s"
+    elif result.backend == "instabox":
+        where = f"Instabox SSH, {result.elapsed:.1f}s"
     else:
         where = f"VM mới, {result.elapsed:.1f}s"
     return f"$ {command}\n[exit {result.exit_status}] {where}\n\n{body}"
@@ -67,14 +53,10 @@ async def sandbox_exec(
 ) -> str:
     """Run a shell command on the remote sandbox and return its output.
 
-    The primary backend is hypervm.sh: each call boots a fresh Ubuntu VM, nothing
-    carries over, and the VM lives at most 10 minutes, so put multi-step work in
-    one command with ``&&`` or a heredoc. When hypervm.sh is busy or unreachable
-    and a fallback host is configured, the command runs there instead on a shell
-    kept open between calls (closed after the configured idle period), so state
-    such as downloaded files and installed packages does persist in that case.
-    The reply names which backend ran it. Both are root with internet access;
-    install anything missing with the system package manager.
+    On Instabox each call opens a new shell on the configured VM. Files can
+    persist, but working directory and environment changes do not. If Instabox
+    fails, the command is not retried on another host. On hypervm.sh each call
+    normally starts a fresh VM. The result identifies the backend used.
 
     Args:
         command: Shell command to run, e.g. "ls -la /root && df -h".
@@ -101,6 +83,8 @@ async def sandbox_keepalive(
     """
     if not _is_owner(ctx):
         return "Chỉ owner của bot mới được đổi cấu hình sandbox."
+    if sandbox_session.uses_instabox():
+        return "Instabox không dùng shell giữ phiên; cài đặt này chỉ áp dụng cho fallback của hypervm.sh."
     if minutes == 0:
         info = sandbox_session.status()
         return (

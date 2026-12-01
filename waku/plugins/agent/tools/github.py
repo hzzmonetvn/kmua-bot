@@ -31,6 +31,23 @@ def _ensure_owner(ctx: RunContext[datatype.ContextDeps]) -> None:
         raise ModelRetry("Chỉ owner của bot mới dùng được công cụ GitHub.")
 
 
+def github_account_instructions(ctx: RunContext[datatype.ContextDeps]) -> str:
+    from .control import _verified_owner
+
+    if not _verified_owner(ctx):
+        return ""
+    if not app_config.agent_github_token:
+        return "[GitHub] No bot token is configured; authenticated GitHub tools are unavailable."
+    login = app_config.agent_github_user.strip()
+    account = f"Configured login: {login}. " if login else ""
+    return (
+        f"[GitHub] The bot's own GitHub token is configured. {account}"
+        "Use the GitHub tools for authenticated requests; call github_whoami to verify "
+        "the actual login when asked or when identity matters. Never infer it from chat "
+        "history, ask for the token in chat, or try to retrieve it through the sandbox."
+    )
+
+
 def _api_url(path: str) -> str:
     base = (app_config.agent_github_api_url or "https://api.github.com").rstrip("/")
     return f"{base}/{path.lstrip('/')}"
@@ -255,6 +272,7 @@ async def github_create_issue(
 
 
 __all__ = [
+    "github_account_instructions",
     "github_create_issue",
     "github_list_issues",
     "github_list_repos",

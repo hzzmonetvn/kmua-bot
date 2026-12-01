@@ -349,3 +349,9 @@ Guard `assert_remote_host` áp cho **cả hai** backend. Kiểm chứng live: `1
 ### 4. `websearch` đã có sẵn, không thêm mới
 - Phát hiện `DuckDuckGoSearchTool(DDGS())` đã đăng ký tên `websearch` và `agent_extra_tools` mặc định gồm `["websearch", "webfetch"]`. Tôi đã định thêm tool mới nhưng **gỡ bỏ** để tránh trùng tên.
 - **Cân nhắc & Loại bỏ**: *giữ tool tự viết*: loại bỏ — trùng tên `websearch`, và bản có sẵn đã dùng `anyio.to_thread` đúng cách.
+
+## Instabox làm sandbox chính và nhận diện tài khoản GitHub mỗi lượt
+
+- **SSH:** Chọn Instabox qua cấu hình riêng. Xác minh host key bằng fingerprint đã ghim trước khi xác thực bằng token; không dùng mật khẩu, SSH key cá nhân hay agent forwarding. Không thử lại trên máy khác nếu Instabox lỗi. Giữ đường hypervm.sh cũ cho cấu hình khác, không dùng làm fallback cho Instabox.
+- **Trạng thái VM:** Mỗi lượt SSH có shell mới nhưng hệ thống tệp có thể tồn tại. Đọc tệp trong thư mục tạm riêng, dọn sau khi xử lý. Không dùng lại đường dẫn cố định từ tên tệp người gửi.
+- **GitHub:** Đưa login cấu hình vào hướng dẫn của owner mỗi lượt, dùng `github_whoami` để xác nhận danh tính thật khi cần. Không dựa vào bộ nhớ chat, không gửi token trong hướng dẫn, và không dùng thông tin đăng nhập GitHub trên VM.

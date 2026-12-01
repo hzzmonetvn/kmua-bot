@@ -188,6 +188,9 @@ class _AppConfig(pydantic.BaseModel):
     agent_sandbox_user: str = "new"
     agent_sandbox_password: str = ""
     agent_sandbox_key_path: str = ""
+    # Instabox uses this secret as the SSH username, not a password.
+    agent_sandbox_instabox_token: str = ""
+    agent_sandbox_host_key_fingerprint: str = ""
     agent_sandbox_timeout: int = 120
     agent_sandbox_output_max_chars: int = 12000
 

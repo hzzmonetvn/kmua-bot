@@ -1,6 +1,8 @@
 """Remote command execution for the owner-only sandbox tools.
 
-Two backends, tried in order:
+Instabox runs each script in a new SSH session on the same VM, without
+falling back to any other machine. The legacy hypervm.sh configuration has
+its own two backends, tried in order:
 
 1. **hypervm.sh** (primary). Each connection boots a fresh Firecracker microVM
    that is killed when the connection closes, and the platform kills it after
@@ -18,6 +20,8 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
+import re
 import socket
 import time
 from dataclasses import dataclass, field
@@ -114,6 +118,55 @@ def _kwargs_for(host: str, port: int, user: str, password: str, key_path: str) -
         kwargs["password"] = password
     # Otherwise fall back to the SSH agent and ~/.ssh defaults, which is what
     # hypervm.sh expects: it accepts any key and only needs one to identify you.
+    return kwargs
+
+
+def uses_instabox() -> bool:
+    return app_config.agent_sandbox_host.lower().rstrip(".") == "ssh.instabox.sh"
+
+
+class _PinnedHost(asyncssh.SSHClient):
+    def __init__(self, fingerprint: str):
+        self.fingerprint = fingerprint
+
+    def validate_host_public_key(self, host, addr, port, key):
+        return key.get_fingerprint() == self.fingerprint
+
+
+# AsyncSSH includes the SSH username in its authentication logs. For Instabox
+# that username is a bearer credential, including at INFO level.
+_INSTABOX_TOKEN = re.compile(r"ibssh_[A-Za-z0-9_-]+", re.IGNORECASE)
+
+
+def _redact_instabox_log(record: logging.LogRecord) -> bool:
+    if record.name.startswith("asyncssh"):
+        message = record.getMessage()
+        if _INSTABOX_TOKEN.search(message):
+            record.msg = _INSTABOX_TOKEN.sub("[Instabox token]", message)
+            record.args = ()
+    return True
+
+
+for _handler in logging.getLogger().handlers:
+    _handler.addFilter(_redact_instabox_log)
+
+
+def _instabox_kwargs() -> dict[str, object]:
+    fingerprint = app_config.agent_sandbox_host_key_fingerprint.strip()
+    if not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", fingerprint):
+        raise SandboxUnavailable("Instabox cần agent_sandbox_host_key_fingerprint hợp lệ (SHA256:…).")
+    token = app_config.agent_sandbox_instabox_token.strip()
+    if not _INSTABOX_TOKEN.fullmatch(token):
+        raise SandboxUnavailable("Instabox cần agent_sandbox_instabox_token (phần trước @).")
+    kwargs = _kwargs_for("ssh.instabox.sh", app_config.agent_sandbox_port, token, "", "")
+    kwargs.update(
+        known_hosts=b"# Verify only the pinned key via client_factory\n",
+        client_factory=lambda: _PinnedHost(fingerprint),
+        server_host_key_algs=["ssh-ed25519"],
+        client_keys=None,
+        agent_forwarding=False,
+        config=None,
+    )
     return kwargs
 
 
@@ -284,7 +337,7 @@ def status() -> dict[str, object]:
     shell = _shell
     return {
         "primary_host": app_config.agent_sandbox_host,
-        "primary_user": app_config.agent_sandbox_user,
+        "primary_user": "SSH token" if uses_instabox() else app_config.agent_sandbox_user,
         "fallback_host": app_config.agent_sandbox_fallback_host,
         "fallback_user": app_config.agent_sandbox_fallback_user,
         "idle_minutes": idle_minutes(),
@@ -418,12 +471,20 @@ async def run_script(
 ) -> SandboxResult:
     """Run a shell script on the sandbox and return its exit status and output.
 
-    Tries the primary hypervm.sh VM first. If it refuses or cannot be reached
-    and a fallback host is configured, the script runs there instead, on a shell
-    that is kept open between calls.
+    Instabox uses its pinned SSH endpoint only. With hypervm.sh, a configured
+    fallback host can be used when the primary backend is unavailable.
     """
     if not script.strip():
         raise SandboxUnavailable("script không được để trống.")
+
+    if uses_instabox():
+        try:
+            return await _run_one_shot(script, timeout, _instabox_kwargs(), "instabox")
+        except asyncssh.HostKeyNotVerifiable:
+            raise SandboxUnavailable("Host key Instabox không khớp fingerprint đã ghim; lệnh chưa chạy.") from None
+        except (asyncssh.Error, OSError) as exc:
+            detail = _INSTABOX_TOKEN.sub("[Instabox token]", str(exc))
+            raise SandboxUnavailable(f"Instabox SSH: {type(exc).__name__}: {detail}") from None
 
     primary_error: Exception | None = None
     try:

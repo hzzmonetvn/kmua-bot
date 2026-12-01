@@ -140,8 +140,12 @@ agent_sandbox_password = ""
 agent_sandbox_key_path = "" # e.g. "/home/opc/.ssh/id_ed25519"; empty = use ~/.ssh defaults
 agent_sandbox_timeout = 120
 agent_sandbox_output_max_chars = 12000
+# For Instabox set host = "ssh.instabox.sh", port = 2222, and fill these in
+# privately in settings.toml. No SSH key or password is used; no fallback.
+agent_sandbox_instabox_token = ""
+agent_sandbox_host_key_fingerprint = "" # SHA256:… from the trusted host key
 
-# Fallback used when the primary refuses or is unreachable. This is a normal
+# Fallback used when hypervm.sh refuses or is unreachable. This is a normal
 # machine, so a shell is kept open between calls and state survives there.
 # agent_sandbox_idle_minutes counts from the last command; /sandbox changes it.
 agent_sandbox_fallback_host = "" # empty = no fallback

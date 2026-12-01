@@ -13,6 +13,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from waku.config import app_config
 from waku.logger import logger
 
 from . import datatype
@@ -55,6 +56,8 @@ def _line(tool_name: str, running: bool, tool_args: dict[str, Any]) -> str:
         readable = tool_name.replace("_", " ")
         return f"⚙️ Đang dùng {readable}…" if running else f"⚙️ Đã dùng xong {readable}"
     template = labels[0] if running else labels[1]
+    if tool_name == "sandbox_exec" and running and app_config.agent_sandbox_host == "ssh.instabox.sh":
+        template = "🖥️ Đang gửi lệnh qua SSH tới Instabox: {arg}"
     arg = _arg_from(tool_args)
     return template.format(arg=arg) if arg else template.replace(": {arg}", "")
 

@@ -1,12 +1,7 @@
-"""Read an arbitrary user file by processing it inside a disposable VM.
+"""Extract text from a Telegram attachment on the remote SSH sandbox.
 
-Telegram gives the bot bytes, not text. A PDF, a .docx, a tarball or an unknown
-binary cannot be answered from bytes alone, and the bot's own host should not be
-the place where untrusted files get unpacked and parsed. So the file goes to a
-throwaway hypervm.sh VM, the tools it needs are installed there, and only the
-extracted text comes back.
-
-The VM is discarded after the call, so nothing untrusted is left behind.
+Each read uses a temporary workspace, including on a VM that persists across
+SSH connections. The bot host does not unpack or parse the attachment.
 """
 
 from __future__ import annotations
@@ -14,6 +9,7 @@ from __future__ import annotations
 import base64
 import mimetypes
 import shlex
+from pathlib import Path
 
 from pydantic_ai import ModelRetry, RunContext
 
@@ -82,7 +78,7 @@ def _classify(file_name: str, mime_type: str | None) -> str:
 def _extract_script(strategy: str, remote_path: str) -> str:
     """Build the in-VM script that turns the uploaded file into text."""
     p = shlex.quote(remote_path)
-    head = "set -o pipefail\n"
+    head = "if (set -o pipefail) 2>/dev/null; then set -o pipefail; fi\n"
 
     if strategy == "text":
         return head + (
@@ -183,12 +179,10 @@ async def read_file_via_vm(
     ctx: RunContext[datatype.ContextDeps],
     question: str = "",
 ) -> str:
-    """Read and analyse a file the user attached, using tools inside a fresh VM.
+    """Read and analyse a file the user attached, using the remote SSH sandbox.
 
-    Use this for any attachment the user wants understood rather than just
-    stored: PDFs, Word/Excel/PowerPoint, archives, source files, databases,
-    media metadata, or a file too large to read directly. The file is uploaded
-    to a disposable VM, the right extraction tool is installed there, and the
+    Use this for PDFs, Office documents, archives, source files, databases,
+    or media metadata. The attachment is uploaded to the sandbox, and the
     extracted text comes back so you can answer from it.
 
     Args:
@@ -236,15 +230,20 @@ async def read_file_via_vm(
         raise ModelRetry("Tải file từ Telegram thất bại: bot không nhận được dữ liệu.")
 
     data = downloaded.getvalue() if hasattr(downloaded, "getvalue") else bytes(downloaded)
-    remote_path = f"/tmp/upload/{shlex.quote(file_name).strip(chr(39))}"
-
+    # The SSH VM may persist. Isolate each upload, and never use a Telegram
+    # filename as a path (archive dispatch only needs its suffix).
+    suffix = "".join(Path(file_name).suffixes[-2:])
+    remote_path = "./upload" + suffix
     prefix = (
-        "export DEBIAN_FRONTEND=noninteractive\n"
-        f"echo '--- file ---'\n"
-        f"echo {shlex.quote(file_name)}\n"
+        "(\nworkspace=$(mktemp -d) || exit 1\n"
+        "trap 'rm -rf -- \"$workspace\"' EXIT\n"
+        "cd \"$workspace\" || exit 1\n"
+        "export TMPDIR=\"$workspace\" DEBIAN_FRONTEND=noninteractive\n"
+        "echo '--- file ---'\n"
+        f"printf '%s\\n' {shlex.quote(file_name)}\n"
     )
     script = await _upload(prefix, data, remote_path)
-    script += _extract_script(strategy, remote_path)
+    script += _extract_script(strategy, remote_path) + "\n)\n"
 
     timeout = app_config.agent_sandbox_timeout
     try:
