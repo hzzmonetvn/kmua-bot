@@ -69,6 +69,8 @@ agent_request_limit = 12
 agent_tool_calls_limit = 20
 agent_total_tokens_limit = 120000
 agent_user_cooldown_seconds = 3
+# 0 bỏ deadline cho lượt Telegram của owner; các lượt khác vẫn giới hạn 180s.
+agent_run_timeout = 180
 # MCP tắt mặc định. Chỉ khai báo URL HTTPS và tên tool do người vận hành tin cậy:
 # [agent_mcp_servers.docs]
 # url = "https://mcp.example.org/mcp"
@@ -138,6 +140,7 @@ agent_sandbox_port = 22
 agent_sandbox_user = "new"
 agent_sandbox_password = ""
 agent_sandbox_key_path = "" # e.g. "/home/opc/.ssh/id_ed25519"; empty = use ~/.ssh defaults
+# 0 bỏ giới hạn thời gian chạy lệnh trên Instabox (không bỏ timeout kết nối).
 agent_sandbox_timeout = 120
 agent_sandbox_output_max_chars = 12000
 # For Instabox set host = "ssh.instabox.sh", port = 2222, and fill these in

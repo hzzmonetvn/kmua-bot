@@ -6,7 +6,7 @@ import pytest
 from pyrogram.enums import ChatAction
 
 from waku.config import app_config
-from waku.plugins.agent import runner
+from waku.plugins.agent import runner, status
 from waku.plugins.agent.output import StreamingOutput, TypingKeepAlive
 
 
@@ -41,6 +41,64 @@ async def test_agent_run_timeout_cancels_turn_and_notifies_user(monkeypatch):
     assert cancelled.is_set()
     message.reply_text.assert_awaited_once()
     assert "quá nhiều thời gian" in message.reply_text.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_owner_without_deadline_can_stop_their_own_turn(monkeypatch):
+    user_id, chat_id = 101, -200
+    owner = SimpleNamespace(id=user_id, is_bot=False)
+    message = SimpleNamespace(reply_text=AsyncMock(), sender_chat=None, from_user=owner)
+    client = SimpleNamespace(
+        send_message=AsyncMock(return_value=SimpleNamespace(id=7)),
+        delete_messages=AsyncMock(),
+    )
+    deps = SimpleNamespace(
+        is_guest_mode=False, callback_user=None, message=message,
+        chat_id=chat_id, user_id=user_id, client=client,
+    )
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def work(**_kwargs):
+        started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            cancelled.set()
+
+    async def unexpected_deadline(*_args, **_kwargs):
+        pytest.fail("Verified owner turn should not use wait_for when the deadline is disabled")
+
+    monkeypatch.setattr(app_config, "owners", [user_id])
+    monkeypatch.setattr(app_config, "agent_run_timeout", 0)
+    monkeypatch.setattr(app_config, "agent_user_cooldown_seconds", 0)
+    monkeypatch.setattr(runner, "_run_agent_impl", work)
+    monkeypatch.setattr(runner.asyncio, "wait_for", unexpected_deadline)
+    request = asyncio.create_task(runner.run_agent(
+        None, client, message, user_id, chat_id, [], [], deps, None, None, "vi-VN",
+    ))
+    async with asyncio.timeout(2):
+        await started.wait()
+        keyboard = client.send_message.await_args.kwargs["reply_markup"].inline_keyboard
+        button = keyboard[0][0]
+        assert "Dừng tác vụ" in button.text
+        query = SimpleNamespace(
+            data=button.callback_data, answer=AsyncMock(),
+            from_user=SimpleNamespace(id=999, is_bot=False),
+            message=SimpleNamespace(chat=SimpleNamespace(id=chat_id)),
+        )
+        await status.stop_turn_callback(client, query)
+        assert query.answer.await_args.kwargs["show_alert"]
+        assert not cancelled.is_set()
+        query.from_user = owner
+        await status.stop_turn_callback(client, query)
+        await request
+
+    assert cancelled.is_set()
+    assert deps.stop_turn_token is None
+    assert button.callback_data.split(":")[1] not in status.active_turns
+    client.delete_messages.assert_awaited_once_with(chat_id, 7)
+    assert "Đã dừng" in message.reply_text.await_args.args[0]
 
 
 @pytest.mark.asyncio

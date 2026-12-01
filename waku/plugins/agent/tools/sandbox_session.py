@@ -229,17 +229,25 @@ async def _run_one_shot(
     conn = await asyncssh.connect(**kwargs)
     try:
         process = await conn.create_process("sh -s", encoding="utf-8", term_type=None)
-        process.stdin.write(script)
-        await process.stdin.drain()
-        process.stdin.write_eof()
         try:
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(), timeout=timeout
-            )
-        except TimeoutError:
-            raise TimeoutError(
-                f"VM vượt quá {timeout}s nên đã bị đóng."
-            ) from None
+            async with asyncio.timeout(timeout if timeout > 0 else None):
+                process.stdin.write(script)
+                await process.stdin.drain()
+                process.stdin.write_eof()
+                stdout, stderr = await process.communicate()
+        except (asyncio.CancelledError, TimeoutError) as exc:
+            try:
+                process.terminate()
+                try:
+                    await asyncio.wait_for(process.wait_closed(), 3)
+                except TimeoutError:
+                    process.kill()
+                    await asyncio.wait_for(process.wait_closed(), 2)
+            except (OSError, asyncssh.Error, TimeoutError) as stop_error:
+                logger.warning(f"Could not confirm remote SSH process stopped: {type(stop_error).__name__}")
+            if isinstance(exc, TimeoutError):
+                raise TimeoutError(f"Lệnh SSH vượt quá {timeout}s; đã yêu cầu dừng.") from None
+            raise
     finally:
         conn.close()
         await conn.wait_closed()
@@ -414,6 +422,10 @@ async def _run_fallback(script: str, timeout: int) -> SandboxResult:
                 shell.process.stdin.write(f"{script}\n")
                 shell.process.stdin.write(f"echo \"{marker}:$?\"\n")
                 await shell.process.stdin.drain()
+            except asyncio.CancelledError:
+                shell.conn.close()
+                await _close_shell()
+                raise
             except (ConnectionError, OSError) as e:
                 await _close_shell()
                 raise SandboxUnavailable(
@@ -441,6 +453,10 @@ async def _run_fallback(script: str, timeout: int) -> SandboxResult:
                         exit_status = int(code.strip())
                         break
                     chunks.append(line)
+            except asyncio.CancelledError:
+                shell.conn.close()
+                await _close_shell()
+                raise
             except TimeoutError:
                 await _close_shell()
                 raise TimeoutError(
@@ -500,7 +516,7 @@ async def run_script(
         f"Primary sandbox failed ({primary_error.__class__.__name__}: {primary_error}); "
         "using fallback host."
     )
-    return await _run_fallback(script, timeout)
+    return await _run_fallback(script, timeout if timeout > 0 else 120)
 
 
 async def run_command(command: str, timeout: int = 120) -> SandboxResult:

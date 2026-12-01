@@ -36,13 +36,12 @@ class StatusReportingToolset(WrapperToolset[AgentDepsT]):
             await status.notify_tool_start(deps, name, tool_args)
         except Exception as e:
             logger.debug(f"Tool status start failed for {name}: {e}")
+        result = await super().call_tool(name, tool_args, ctx, tool)
         try:
-            return await super().call_tool(name, tool_args, ctx, tool)
-        finally:
-            try:
-                await status.notify_tool_end(deps, name, tool_args)
-            except Exception as e:
-                logger.debug(f"Tool status end failed for {name}: {e}")
+            await status.notify_tool_end(deps, name, tool_args)
+        except Exception as e:
+            logger.debug(f"Tool status end failed for {name}: {e}")
+        return result
 
 
 __all__ = ["StatusReportingToolset"]

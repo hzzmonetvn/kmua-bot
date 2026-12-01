@@ -149,6 +149,7 @@ class ContextDeps:
     # reads as progress instead of a hang.
     status_message_id: int | None = None
     status_last_edit: float = 0.0
+    stop_turn_token: str | None = None
 
     @property
     def is_guest_mode(self) -> bool:

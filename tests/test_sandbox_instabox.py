@@ -1,3 +1,7 @@
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
 import asyncssh
 import pytest
 
@@ -51,3 +55,30 @@ async def test_instabox_checks_host_key_before_running(monkeypatch, matching_key
             with pytest.raises(sandbox.SandboxUnavailable, match="fingerprint"):
                 await sandbox.run_script("printf 'probe\\n'", 5)
             assert not ran
+
+
+@pytest.mark.asyncio
+async def test_instabox_no_deadline_sends_ssh_terminate_on_cancel(monkeypatch):
+    started = asyncio.Event()
+
+    async def communicate():
+        started.set()
+        await asyncio.Future()
+
+    process = SimpleNamespace(
+        stdin=SimpleNamespace(write=MagicMock(), drain=AsyncMock(), write_eof=MagicMock()),
+        communicate=communicate, terminate=MagicMock(), kill=MagicMock(), wait_closed=AsyncMock(),
+    )
+    conn = SimpleNamespace(create_process=AsyncMock(return_value=process), close=MagicMock(), wait_closed=AsyncMock())
+    monkeypatch.setattr(sandbox.asyncssh, "connect", AsyncMock(return_value=conn))
+    task = asyncio.create_task(sandbox._run_one_shot("sleep 1", 0, {}, "instabox"))
+    async with asyncio.timeout(2):
+        await started.wait()
+        assert not task.done()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    process.terminate.assert_called_once_with()
+    process.kill.assert_not_called()
+    conn.close.assert_called_once_with()

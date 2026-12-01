@@ -523,9 +523,6 @@ async def _run_agent_impl(
         finally:
             if ctx is not None:
                 await ctx.__aexit__(None, None, None)
-            # The status message is a progress placeholder; remove it so the
-            # answer is not preceded by a stale "đang chạy…" line.
-            await status.clear_status(deps)
     except pydantic_ai.exceptions.UsageLimitExceeded as e:
         text = f"Lượt này chạm giới hạn sử dụng: {e}"
         if user_id in app_config.owners and trace is not None:
@@ -598,18 +595,12 @@ async def run_agent(
     lang: str,
     additional_instructions: str | None = None,
 ) -> None:
-    """Run one complete agent turn with a hard deadline.
+    """Run a turn with a stop button and an optional deadline for the owner."""
+    from .tools.control import is_verified_owner
 
-    The deadline covers model calls, web/search tools and output processing. On
-    timeout, cancelling the implementation unwinds its ``finally`` blocks, which
-    stops Telegram typing; the caller's ``finally`` then clears the user busy flag.
-    """
-    configured_timeout = app_config.agent_run_timeout
-    timeout = configured_timeout if configured_timeout > 0 else 180
-    if configured_timeout <= 0:
-        logger.warning(
-            "agent_run_timeout must be greater than zero; using the safe 180s fallback"
-        )
+    timeout = app_config.agent_run_timeout
+    if timeout <= 0:
+        timeout = 0 if is_verified_owner(deps) else 180
     cooldown = app_config.agent_user_cooldown_seconds
     if cooldown > 0 and not deps.is_guest_mode:
         cooldown_key = f"agent_turn_cooldown:{chat_id}:{user_id}"
@@ -621,27 +612,43 @@ async def run_agent(
     trace = _TurnTrace(
         model_spec=str(getattr(model, "model_name", "") or getattr(model, "model", "") or ""),
     )
-    coro = _run_agent_impl(
-        agi=agi,
-        client=client,
-        message=message,
-        user_id=user_id,
-        chat_id=chat_id,
-        user_prompt=user_prompt,
-        history=history,
-        deps=deps,
-        multimodal_model=multimodal_model,
-        model=model,
-        lang=lang,
-        additional_instructions=additional_instructions,
-        trace=trace,
-    )
+
+    async def execute_turn() -> None:
+        await status.show_turn_start(deps)
+        await _run_agent_impl(
+            agi=agi,
+            client=client,
+            message=message,
+            user_id=user_id,
+            chat_id=chat_id,
+            user_prompt=user_prompt,
+            history=history,
+            deps=deps,
+            multimodal_model=multimodal_model,
+            model=model,
+            lang=lang,
+            additional_instructions=additional_instructions,
+            trace=trace,
+        )
+
+    task = asyncio.create_task(execute_turn())
+    token, turn = status.track_turn(chat_id, user_id, task)
+    deps.stop_turn_token = token
     try:
         if timeout > 0:
-            await asyncio.wait_for(coro, timeout=timeout)
+            await asyncio.wait_for(task, timeout=timeout)
         else:
-            await coro
+            await task
+    except asyncio.CancelledError:
+        if not turn.stop_requested or asyncio.current_task().cancelling():
+            raise
+        await message.reply_text(
+            "Đã dừng lượt xử lý. Nếu lệnh đã tách khỏi phiên SSH, "
+            "tiến trình đó có thể vẫn chạy trên VM."
+        )
     except TimeoutError:
+        if timeout <= 0:
+            raise
         detail = trace.describe(timeout)
         logger.warning(
             f"Agent run timed out after {timeout}s for user {user_id} in chat {chat_id}\n{detail}"
@@ -656,3 +663,10 @@ async def run_agent(
             await reply_output(client, message, text, deps=deps)
         else:
             await message.reply_text(text)
+    finally:
+        status.active_turns.pop(token, None)
+        deps.stop_turn_token = None
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await status.clear_status(deps)

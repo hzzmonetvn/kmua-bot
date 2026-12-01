@@ -223,9 +223,8 @@ class _AppConfig(pydantic.BaseModel):
     agent_crawl_api_url: str | None = None
     agent_crawl_api_token: str | None = None
     agent_crawl_api_timeout: int = 60
-    # Hard deadline for a complete conversation turn, including tool calls.
-    # This must be non-zero in production so a stuck provider/tool cannot keep
-    # the per-user busy flag and Telegram typing status alive forever.
+    # Deadline for a complete turn, including tools. On Telegram, 0 disables
+    # it for verified owners only; other users keep the 180-second fallback.
     agent_run_timeout: int = 180
     # 0 disables the limit entirely. The hard deadline in agent_run_timeout is
     # what stops a runaway turn; these caps are extra safety on top.

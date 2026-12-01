@@ -27,11 +27,17 @@ def _is_gateway_provider(spec: str | None) -> bool:
 
 
 def _verified_owner(ctx: RunContext[datatype.ContextDeps]) -> bool:
-    message = ctx.deps.message
+    return is_verified_owner(ctx.deps)
+
+
+def is_verified_owner(deps: datatype.ContextDeps) -> bool:
     owners = _owner_ids()
-    if not owners or ctx.deps.user_id not in owners or ctx.deps.is_guest_mode or message is None or message.sender_chat is not None:
+    if deps.user_id not in owners or deps.is_guest_mode:
         return False
-    caller = ctx.deps.callback_user
+    message = deps.message
+    if message is None or message.sender_chat is not None:
+        return False
+    caller = deps.callback_user
     if caller is not None and (message.from_user is None or not message.from_user.is_bot):
         return False
     caller = caller or message.from_user

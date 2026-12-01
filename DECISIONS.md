@@ -355,3 +355,8 @@ Guard `assert_remote_host` áp cho **cả hai** backend. Kiểm chứng live: `1
 - **SSH:** Chọn Instabox qua cấu hình riêng. Xác minh host key bằng fingerprint đã ghim trước khi xác thực bằng token; không dùng mật khẩu, SSH key cá nhân hay agent forwarding. Không thử lại trên máy khác nếu Instabox lỗi. Giữ đường hypervm.sh cũ cho cấu hình khác, không dùng làm fallback cho Instabox.
 - **Trạng thái VM:** Mỗi lượt SSH có shell mới nhưng hệ thống tệp có thể tồn tại. Đọc tệp trong thư mục tạm riêng, dọn sau khi xử lý. Không dùng lại đường dẫn cố định từ tên tệp người gửi.
 - **GitHub:** Đưa login cấu hình vào hướng dẫn của owner mỗi lượt, dùng `github_whoami` để xác nhận danh tính thật khi cần. Không dựa vào bộ nhớ chat, không gửi token trong hướng dẫn, và không dùng thông tin đăng nhập GitHub trên VM.
+
+## Lượt Instabox dài và nút dừng
+
+- **Giới hạn thời gian:** Dùng `agent_run_timeout = 0` để không cắt lượt Telegram của owner đã xác minh, và `agent_sandbox_timeout = 0` để không cắt lệnh đang chạy trên Instabox. Giữ timeout kết nối SSH và giới hạn lượt của người dùng thường. Chỉ tăng mốc 180 giây không giải quyết được việc lệnh SSH vẫn có deadline riêng.
+- **Hủy:** Dùng nút trên tin tiến độ hiện có, gắn mã ngẫu nhiên với đúng người gửi, chat và tác vụ. Hủy task riêng để chạy phần dọn dẹp mà không hủy handler Telegram. Khi SSH đang chạy, gửi TERM rồi thử KILL nếu phiên chưa đóng. Không báo rằng tiến trình đã tách khỏi SSH chắc chắn dừng.
