@@ -69,7 +69,7 @@ agent_request_limit = 12
 agent_tool_calls_limit = 20
 agent_total_tokens_limit = 120000
 agent_user_cooldown_seconds = 3
-# 0 bỏ deadline cho lượt Telegram của owner; các lượt khác vẫn giới hạn 180s.
+# 0 bỏ deadline cho mọi lượt Telegram, kể cả Telegram Business.
 agent_run_timeout = 180
 # MCP tắt mặc định. Chỉ khai báo URL HTTPS và tên tool do người vận hành tin cậy:
 # [agent_mcp_servers.docs]

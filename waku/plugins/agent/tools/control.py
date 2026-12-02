@@ -27,10 +27,7 @@ def _is_gateway_provider(spec: str | None) -> bool:
 
 
 def _verified_owner(ctx: RunContext[datatype.ContextDeps]) -> bool:
-    return is_verified_owner(ctx.deps)
-
-
-def is_verified_owner(deps: datatype.ContextDeps) -> bool:
+    deps = ctx.deps
     owners = _owner_ids()
     if deps.user_id not in owners or deps.is_guest_mode:
         return False

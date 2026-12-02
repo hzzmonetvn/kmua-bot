@@ -595,12 +595,8 @@ async def run_agent(
     lang: str,
     additional_instructions: str | None = None,
 ) -> None:
-    """Run a turn with a stop button and an optional deadline for the owner."""
-    from .tools.control import is_verified_owner
-
+    """Run a turn with a stop button and an optional deadline for all users."""
     timeout = app_config.agent_run_timeout
-    if timeout <= 0:
-        timeout = 0 if is_verified_owner(deps) else 180
     cooldown = app_config.agent_user_cooldown_seconds
     if cooldown > 0 and not deps.is_guest_mode:
         cooldown_key = f"agent_turn_cooldown:{chat_id}:{user_id}"

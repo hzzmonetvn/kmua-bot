@@ -93,11 +93,11 @@ async def _reply_to_business_message(client: Client, message: Message) -> None:
             return
         history_key = f"business_chat_history:{connection_id}:{chat_id}"
         history = await memttlcache.get(history_key, [])
-        timeout = app_config.agent_run_timeout if app_config.agent_run_timeout > 0 else 180
+        timeout = app_config.agent_run_timeout
         streaming_output: StreamingOutput | None = None
         try:
             chat_agent = _make_business_agent()
-            async with asyncio.timeout(timeout):
+            async with asyncio.timeout(timeout if timeout > 0 else None):
                 if app_config.agent_streaming:
                     streaming_output = StreamingOutput(client, message)
                     async with chat_agent.run_stream(

@@ -360,3 +360,8 @@ Guard `assert_remote_host` áp cho **cả hai** backend. Kiểm chứng live: `1
 
 - **Giới hạn thời gian:** Dùng `agent_run_timeout = 0` để không cắt lượt Telegram của owner đã xác minh, và `agent_sandbox_timeout = 0` để không cắt lệnh đang chạy trên Instabox. Giữ timeout kết nối SSH và giới hạn lượt của người dùng thường. Chỉ tăng mốc 180 giây không giải quyết được việc lệnh SSH vẫn có deadline riêng.
 - **Hủy:** Dùng nút trên tin tiến độ hiện có, gắn mã ngẫu nhiên với đúng người gửi, chat và tác vụ. Hủy task riêng để chạy phần dọn dẹp mà không hủy handler Telegram. Khi SSH đang chạy, gửi TERM rồi thử KILL nếu phiên chưa đóng. Không báo rằng tiến trình đã tách khỏi SSH chắc chắn dừng.
+
+### Cập nhật: cùng giới hạn thời gian cho mọi người dùng Telegram
+
+- `agent_run_timeout = 0` tắt deadline toàn lượt cho cả Telegram thường và Telegram Business. Giá trị dương vẫn có tác dụng nếu người vận hành bật lại. Bỏ mốc 180 giây ngầm thay vì tăng mốc riêng cho owner.
+- Deadline không phải phân quyền: giữ nguyên quyền gọi SSH/GitHub và chỉ cho người gửi hủy tác vụ của chính họ. Không đổi giới hạn riêng của kết nối hay dịch vụ bên ngoài.

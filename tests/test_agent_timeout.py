@@ -44,10 +44,11 @@ async def test_agent_run_timeout_cancels_turn_and_notifies_user(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_owner_without_deadline_can_stop_their_own_turn(monkeypatch):
+@pytest.mark.parametrize("is_owner", [True, False])
+async def test_user_without_deadline_can_stop_their_own_turn(monkeypatch, is_owner):
     user_id, chat_id = 101, -200
-    owner = SimpleNamespace(id=user_id, is_bot=False)
-    message = SimpleNamespace(reply_text=AsyncMock(), sender_chat=None, from_user=owner)
+    requester = SimpleNamespace(id=user_id, is_bot=False)
+    message = SimpleNamespace(reply_text=AsyncMock(), sender_chat=None, from_user=requester)
     client = SimpleNamespace(
         send_message=AsyncMock(return_value=SimpleNamespace(id=7)),
         delete_messages=AsyncMock(),
@@ -67,9 +68,9 @@ async def test_owner_without_deadline_can_stop_their_own_turn(monkeypatch):
             cancelled.set()
 
     async def unexpected_deadline(*_args, **_kwargs):
-        pytest.fail("Verified owner turn should not use wait_for when the deadline is disabled")
+        pytest.fail("A turn should not use wait_for when the deadline is disabled")
 
-    monkeypatch.setattr(app_config, "owners", [user_id])
+    monkeypatch.setattr(app_config, "owners", [user_id] if is_owner else [])
     monkeypatch.setattr(app_config, "agent_run_timeout", 0)
     monkeypatch.setattr(app_config, "agent_user_cooldown_seconds", 0)
     monkeypatch.setattr(runner, "_run_agent_impl", work)
@@ -90,7 +91,7 @@ async def test_owner_without_deadline_can_stop_their_own_turn(monkeypatch):
         await status.stop_turn_callback(client, query)
         assert query.answer.await_args.kwargs["show_alert"]
         assert not cancelled.is_set()
-        query.from_user = owner
+        query.from_user = requester
         await status.stop_turn_callback(client, query)
         await request
 

@@ -21,7 +21,17 @@ def _message(connection_id: str = "connection-a", *, outgoing: bool = False):
 
 
 @pytest.mark.asyncio
-async def test_business_chat_replies_as_connected_account_and_keeps_history(monkeypatch):
+@pytest.mark.parametrize("timeout", [0, 180])
+async def test_business_chat_replies_as_connected_account_and_keeps_history(monkeypatch, timeout):
+    monkeypatch.setattr(business_chat.app_config, "agent_run_timeout", timeout)
+    observed_deadlines = []
+    original_timeout = business_chat.asyncio.timeout
+
+    def capture_deadline(seconds):
+        observed_deadlines.append(seconds)
+        return original_timeout(seconds)
+
+    monkeypatch.setattr(business_chat.asyncio, "timeout", capture_deadline)
     monkeypatch.setattr(business_chat.app_config, "business_chat_enabled", True)
     monkeypatch.setattr(business_chat.app_config, "agent", True)
     monkeypatch.setattr(business_chat.app_config, "agent_model", "test/model")
@@ -55,6 +65,7 @@ async def test_business_chat_replies_as_connected_account_and_keeps_history(monk
     await business_chat._reply_to_business_message(client, _message())
     await business_chat._reply_to_business_message(client, _message())
 
+    assert observed_deadlines == [timeout or None, timeout or None]
     assert reply_output.await_count == 2
     assert reply_output.await_args.args[1].business_connection_id == "connection-a"
     assert reply_output.await_args.args[2] == "Ừm, chào nha."
