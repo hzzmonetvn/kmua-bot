@@ -1,6 +1,6 @@
 # Waku Go backend
 
-This module is an in-progress port, **not a replacement for the running bot**. It contains an existing-data preflight, a Mini App preview and a text client for the configured model gateway. There is no Telegram consumer, production server, or migration runner yet.
+This module is an in-progress port, **not a replacement for the running bot**. It contains an existing-data preflight, a Mini App preview, a text client for the configured model gateway, and a Telegram Bot API text preview. There is no production Go runtime or migration runner yet.
 
 ## Verify the foundation
 
@@ -27,6 +27,18 @@ go build -o /tmp/waku-panel-preview ./cmd/waku-panel-preview
 ```
 
 The preview binds to `127.0.0.1:8181` only. It serves `GET /api/me` and `GET /api/me/chats` using existing signed bearer sessions and read-only PostgreSQL transactions. It doesn't create sessions, expose edit routes, or serve the frontend. Don't route production traffic to it.
+
+## Telegram text preview
+
+With a separate test bot and test model credentials in an isolated settings file, set `WAKU_TELEGRAM_PREVIEW_TOKEN` privately in your shell, then run from `go-backend/`:
+
+```sh
+go run ./cmd/waku-telegram-preview -settings /path/to/test/settings.toml
+```
+
+Use `/chat <text>` to start a turn, the stop button to cancel, and `/forget` to clear preview history. The preview refuses a token for the bot ID in the supplied settings; never use the production token, even with another settings file. Test bots must not already have a webhook or another polling client. Add `-business` only for isolated test Business connections when `business_chat_enabled` is also true. Business sends text using the connection ID and checks reply rights before invoking the model and again before sending. Stop buttons are currently for ordinary Telegram chat only.
+
+Preview history is in memory, not shared with Python. Guest mode, rich drafts, automatic chat triggers, tools, media and sticker learning are not implemented in this runtime. Tests use local HTTP fixtures rather than a live bot or gateway.
 
 ## Gates before switching the running bot
 

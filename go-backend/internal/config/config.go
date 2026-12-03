@@ -19,25 +19,29 @@ type Provider struct {
 }
 
 type Config struct {
-	Token           string              `toml:"token"`
-	Owners          []int64             `toml:"owners"`
-	DBURL           string              `toml:"db_url"`
-	JobStoreDBURL   string              `toml:"jobstore_db_url"`
-	StickerMemory   bool                `toml:"agent_sticker_memory"`
-	StickerDBPath   string              `toml:"agent_sticker_db_path"`
-	AgentModel      string              `toml:"agent_model"`
-	MultimodalModel string              `toml:"agent_model_multimodal"`
-	Providers       map[string]Provider `toml:"agent_providers"`
-	WebAppJWTSecret string              `toml:"webapp_jwt_secret"`
+	Token               string              `toml:"token"`
+	Owners              []int64             `toml:"owners"`
+	DBURL               string              `toml:"db_url"`
+	JobStoreDBURL       string              `toml:"jobstore_db_url"`
+	StickerMemory       bool                `toml:"agent_sticker_memory"`
+	StickerDBPath       string              `toml:"agent_sticker_db_path"`
+	AgentModel          string              `toml:"agent_model"`
+	MultimodalModel     string              `toml:"agent_model_multimodal"`
+	Providers           map[string]Provider `toml:"agent_providers"`
+	WebAppJWTSecret     string              `toml:"webapp_jwt_secret"`
+	AgentPrompt         string              `toml:"agent_prompt"`
+	AgentRunTimeout     int                 `toml:"agent_run_timeout"`
+	BusinessChatEnabled bool                `toml:"business_chat_enabled"`
 }
 
 // Load uses the deployment order: settings, the optional dev overlay in
 // the same directory, then WAKU_ environment variables for the supported keys.
 func Load(path string) (Config, error) {
 	cfg := Config{
-		DBURL:         "sqlite+aiosqlite:///./data/waku.db",
-		StickerDBPath: "data/sticker_vec.db",
-		AgentModel:    "default/gpt-4.1",
+		DBURL:           "sqlite+aiosqlite:///./data/waku.db",
+		StickerDBPath:   "data/sticker_vec.db",
+		AgentModel:      "default/gpt-4.1",
+		AgentRunTimeout: 180,
 	}
 	if err := loadFile(path, &cfg); err != nil {
 		return Config{}, err
@@ -52,7 +56,7 @@ func Load(path string) (Config, error) {
 		"TOKEN": &cfg.Token, "DB_URL": &cfg.DBURL, "JOBSTORE_DB_URL": &cfg.JobStoreDBURL,
 		"AGENT_STICKER_DB_PATH": &cfg.StickerDBPath,
 		"AGENT_MODEL":           &cfg.AgentModel, "AGENT_MODEL_MULTIMODAL": &cfg.MultimodalModel,
-		"WEBAPP_JWT_SECRET": &cfg.WebAppJWTSecret,
+		"WEBAPP_JWT_SECRET": &cfg.WebAppJWTSecret, "AGENT_PROMPT": &cfg.AgentPrompt,
 	} {
 		if value, ok := os.LookupEnv("WAKU_" + key); ok {
 			*field = value
@@ -65,12 +69,24 @@ func Load(path string) (Config, error) {
 		}
 		cfg.Owners = value.Owners
 	}
-	if raw, ok := os.LookupEnv("WAKU_AGENT_STICKER_MEMORY"); ok {
-		value, err := strconv.ParseBool(raw)
-		if err != nil {
-			return Config{}, errors.New("WAKU_AGENT_STICKER_MEMORY must be a boolean")
+	for key, field := range map[string]*bool{
+		"WAKU_AGENT_STICKER_MEMORY":  &cfg.StickerMemory,
+		"WAKU_BUSINESS_CHAT_ENABLED": &cfg.BusinessChatEnabled,
+	} {
+		if raw, ok := os.LookupEnv(key); ok {
+			value, err := strconv.ParseBool(raw)
+			if err != nil {
+				return Config{}, fmt.Errorf("%s must be a boolean", key)
+			}
+			*field = value
 		}
-		cfg.StickerMemory = value
+	}
+	if raw, ok := os.LookupEnv("WAKU_AGENT_RUN_TIMEOUT"); ok {
+		value, err := strconv.Atoi(raw)
+		if err != nil {
+			return Config{}, errors.New("WAKU_AGENT_RUN_TIMEOUT must be an integer")
+		}
+		cfg.AgentRunTimeout = value
 	}
 	if cfg.Providers == nil {
 		cfg.Providers = map[string]Provider{"default": {}}
