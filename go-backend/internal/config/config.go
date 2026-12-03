@@ -28,6 +28,7 @@ type Config struct {
 	AgentModel      string              `toml:"agent_model"`
 	MultimodalModel string              `toml:"agent_model_multimodal"`
 	Providers       map[string]Provider `toml:"agent_providers"`
+	WebAppJWTSecret string              `toml:"webapp_jwt_secret"`
 }
 
 // Load uses the deployment order: settings, the optional dev overlay in
@@ -51,6 +52,7 @@ func Load(path string) (Config, error) {
 		"TOKEN": &cfg.Token, "DB_URL": &cfg.DBURL, "JOBSTORE_DB_URL": &cfg.JobStoreDBURL,
 		"AGENT_STICKER_DB_PATH": &cfg.StickerDBPath,
 		"AGENT_MODEL":           &cfg.AgentModel, "AGENT_MODEL_MULTIMODAL": &cfg.MultimodalModel,
+		"WEBAPP_JWT_SECRET": &cfg.WebAppJWTSecret,
 	} {
 		if value, ok := os.LookupEnv("WAKU_" + key); ok {
 			*field = value

@@ -1,6 +1,6 @@
 # Waku Go backend
 
-This module is the first compatibility slice, **not a replacement for the running bot**. It contains an existing-data preflight, Mini App authentication primitives and a text client for the configured model gateway. There is no Telegram consumer, production server, or migration runner yet.
+This module is an in-progress port, **not a replacement for the running bot**. It contains an existing-data preflight, a Mini App preview and a text client for the configured model gateway. There is no Telegram consumer, production server, or migration runner yet.
 
 ## Verify the foundation
 
@@ -17,6 +17,16 @@ go build -o /tmp/waku-preflight ./cmd/waku-preflight
 ```
 
 The preflight checks representative columns in legacy PostgreSQL tables, reports the migration revision and job count, and opens the SQLite sticker database in read-only mode if sticker memory is enabled. It does not read job payloads, load the vector extension, or contact messaging and model providers. The reported job count is not a proof that jobs can be restored in Go.
+
+## Mini App preview
+
+```sh
+# Build from go-backend/, run from the deployment root.
+go build -o /tmp/waku-panel-preview ./cmd/waku-panel-preview
+(cd .. && /tmp/waku-panel-preview -settings settings.toml)
+```
+
+The preview binds to `127.0.0.1:8181` only. It serves `GET /api/me` and `GET /api/me/chats` using existing signed bearer sessions and read-only PostgreSQL transactions. It doesn't create sessions, expose edit routes, or serve the frontend. Don't route production traffic to it.
 
 ## Gates before switching the running bot
 

@@ -53,16 +53,28 @@ func postgresDSN(value string) (string, error) {
 	return u.String(), nil
 }
 
-func readOnlyPostgres(ctx context.Context, dsn string, read func(*sql.Tx) error) error {
+func openPostgres(dsn string) (*sql.DB, error) {
 	wireURL, err := postgresDSN(dsn)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	db, err := sql.Open("postgres", wireURL)
 	if err != nil {
-		return errors.New("could not configure PostgreSQL connection")
+		return nil, errors.New("could not configure PostgreSQL connection")
+	}
+	return db, nil
+}
+
+func readOnlyPostgres(ctx context.Context, dsn string, read func(*sql.Tx) error) error {
+	db, err := openPostgres(dsn)
+	if err != nil {
+		return err
 	}
 	defer db.Close()
+	return readOnly(ctx, db, read)
+}
+
+func readOnly(ctx context.Context, db *sql.DB, read func(*sql.Tx) error) error {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return errors.New("could not open a read-only PostgreSQL transaction")

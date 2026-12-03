@@ -19,6 +19,8 @@ import (
 
 const issuer = "waku"
 
+var ErrSessionExpired = errors.New("Mini App session expired")
+
 func digest(key, message []byte) []byte {
 	h := hmac.New(sha256.New, key)
 	_, _ = h.Write(message)
@@ -113,6 +115,9 @@ func DecodeSession(encoded string, key []byte, now time.Time) (int64, error) {
 	_, err := jwt.ParseWithClaims(encoded, &claims, func(_ *jwt.Token) (any, error) {
 		return key, nil
 	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(issuer), jwt.WithExpirationRequired(), jwt.WithIssuedAt(), jwt.WithTimeFunc(func() time.Time { return now }))
+	if errors.Is(err, jwt.ErrTokenExpired) {
+		return 0, ErrSessionExpired
+	}
 	if err != nil || claims.IssuedAt == nil {
 		return 0, errors.New("invalid or expired Mini App session")
 	}
