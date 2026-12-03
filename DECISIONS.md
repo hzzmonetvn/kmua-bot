@@ -365,3 +365,10 @@ Guard `assert_remote_host` áp cho **cả hai** backend. Kiểm chứng live: `1
 
 - `agent_run_timeout = 0` tắt deadline toàn lượt cho cả Telegram thường và Telegram Business. Giá trị dương vẫn có tác dụng nếu người vận hành bật lại. Bỏ mốc 180 giây ngầm thay vì tăng mốc riêng cho owner.
 - Deadline không phải phân quyền: giữ nguyên quyền gọi SSH/GitHub và chỉ cho người gửi hủy tác vụ của chính họ. Không đổi giới hạn riêng của kết nối hay dịch vụ bên ngoài.
+
+## 2026-12-03: Chuyển backend sang Go, giữ dữ liệu hiện có
+
+- **Phạm vi:** Telegram/Business, Discord, Zalo, agent, kho sticker, tác vụ nền và API Mini App; giữ frontend. Chỉ thay bot Python sau khi kiểm thử đạt mức tương thích và có đường quay lại.
+- **Lát cắt đầu:** Module Go riêng để build/test mà không đổi Compose hay khởi động thêm bot. `waku-preflight` chỉ kiểm tra schema PostgreSQL, đếm tác vụ APScheduler và metadata sticker theo chế độ chỉ đọc. Đầu tiên tương thích HMAC initData và JWT HS256; giữ vai trò ngoài JWT để backend vẫn kiểm tra quyền theo dữ liệu hiện hành. Client model text giữ nguyên cách định tuyến `provider/model`, không theo HTTP redirect, và nhận hủy qua context.
+- **Không chọn:** Không dựng vỏ Go chạy lại Python, không tạo schema mới rồi bỏ dữ liệu cũ, không chuyển Bot API thuần túy nếu chưa thay thế được các hành vi MTProto. Không chạy lại job hoặc nạp pickle từ DB trong chương trình Go; phải chuyển sang kiểu dữ liệu rõ ràng và đối chiếu hành vi trước cutover.
+- **Điều kiện còn lại:** Kiểm thử các transport và API theo contract, đối chiếu truy vấn vector `sqlite-vec`, tập dượt sao lưu/khôi phục và lịch chạy tác vụ trên bản sao. Không mở hai runtime nhận Telegram update bằng cùng token trong lúc chuyển đổi.
