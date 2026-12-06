@@ -1,4 +1,4 @@
-// Package panel serves the read-only portion of the Mini App API.
+// Package panel serves the Mini App account API.
 package panel
 
 import (
@@ -20,6 +20,10 @@ type Reader interface {
 }
 
 func Handler(store Reader, key []byte) http.Handler {
+	return accountRoutes(store, key)
+}
+
+func accountRoutes(store Reader, key []byte) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/me", profileRoute(store.Profile, key))
 	mux.HandleFunc("GET /api/me/chats", profileRoute(store.Chats, key))
@@ -27,6 +31,13 @@ func Handler(store Reader, key []byte) http.Handler {
 }
 
 func profileRoute[T any](read func(context.Context, int64) (T, error), key []byte) http.HandlerFunc {
+	return sessionRoute(key, func(w http.ResponseWriter, r *http.Request, id int64) {
+		result, err := read(r.Context(), id)
+		writeAccountResult(w, result, err)
+	})
+}
+
+func sessionRoute(key []byte, handle func(http.ResponseWriter, *http.Request, int64)) http.HandlerFunc {
 	key = append([]byte(nil), key...)
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -45,17 +56,20 @@ func profileRoute[T any](read func(context.Context, int64) (T, error), key []byt
 			writeError(w, http.StatusUnauthorized, "TOKEN_INVALID", "Session is invalid")
 			return
 		}
-		result, err := read(r.Context(), id)
-		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusUnauthorized, "USER_NOT_FOUND", "Session user no longer exists")
-			return
-		}
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Could not read account data")
-			return
-		}
-		_ = json.NewEncoder(w).Encode(result)
+		handle(w, r, id)
 	}
+}
+
+func writeAccountResult(w http.ResponseWriter, result any, err error) {
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusUnauthorized, "USER_NOT_FOUND", "Session user no longer exists")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Could not access account data")
+		return
+	}
+	_ = json.NewEncoder(w).Encode(result)
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {

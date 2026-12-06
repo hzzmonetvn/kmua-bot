@@ -29,6 +29,8 @@ type Config struct {
 	MultimodalModel     string              `toml:"agent_model_multimodal"`
 	Providers           map[string]Provider `toml:"agent_providers"`
 	WebAppJWTSecret     string              `toml:"webapp_jwt_secret"`
+	WebAppJWTTTL        int                 `toml:"webapp_jwt_ttl"`
+	WebAppInitDataTTL   int                 `toml:"webapp_initdata_ttl"`
 	AgentPrompt         string              `toml:"agent_prompt"`
 	AgentRunTimeout     int                 `toml:"agent_run_timeout"`
 	BusinessChatEnabled bool                `toml:"business_chat_enabled"`
@@ -38,10 +40,12 @@ type Config struct {
 // the same directory, then WAKU_ environment variables for the supported keys.
 func Load(path string) (Config, error) {
 	cfg := Config{
-		DBURL:           "sqlite+aiosqlite:///./data/waku.db",
-		StickerDBPath:   "data/sticker_vec.db",
-		AgentModel:      "default/gpt-4.1",
-		AgentRunTimeout: 180,
+		DBURL:             "sqlite+aiosqlite:///./data/waku.db",
+		StickerDBPath:     "data/sticker_vec.db",
+		AgentModel:        "default/gpt-4.1",
+		AgentRunTimeout:   180,
+		WebAppJWTTTL:      21600,
+		WebAppInitDataTTL: 300,
 	}
 	if err := loadFile(path, &cfg); err != nil {
 		return Config{}, err
@@ -81,12 +85,18 @@ func Load(path string) (Config, error) {
 			*field = value
 		}
 	}
-	if raw, ok := os.LookupEnv("WAKU_AGENT_RUN_TIMEOUT"); ok {
-		value, err := strconv.Atoi(raw)
-		if err != nil {
-			return Config{}, errors.New("WAKU_AGENT_RUN_TIMEOUT must be an integer")
+	for key, field := range map[string]*int{
+		"WAKU_AGENT_RUN_TIMEOUT":   &cfg.AgentRunTimeout,
+		"WAKU_WEBAPP_JWT_TTL":      &cfg.WebAppJWTTTL,
+		"WAKU_WEBAPP_INITDATA_TTL": &cfg.WebAppInitDataTTL,
+	} {
+		if raw, ok := os.LookupEnv(key); ok {
+			value, err := strconv.Atoi(raw)
+			if err != nil {
+				return Config{}, fmt.Errorf("%s must be an integer", key)
+			}
+			*field = value
 		}
-		cfg.AgentRunTimeout = value
 	}
 	if cfg.Providers == nil {
 		cfg.Providers = map[string]Provider{"default": {}}

@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"math"
 	"slices"
+	"strings"
+
+	"waku-go/internal/miniauth"
 )
 
 type PanelStore struct {
@@ -21,6 +24,62 @@ func OpenPanelStore(dsn string, owners []int64) (*PanelStore, error) {
 }
 
 func (s *PanelStore) Close() error { return s.db.Close() }
+
+type SessionUser struct {
+	ID          int64   `json:"id"`
+	FullName    string  `json:"full_name"`
+	Username    *string `json:"username"`
+	GlobalAdmin bool    `json:"is_bot_global_admin"`
+}
+
+func (s *PanelStore) UpsertSessionUser(ctx context.Context, user miniauth.User) (SessionUser, []string, error) {
+	fullName := strings.TrimSpace(user.FirstName + " " + user.LastName)
+	var record SessionUser
+	err := s.db.QueryRowContext(ctx, `
+INSERT INTO user_data (id, username, full_name, config, is_married, waifu_mention, is_bot, is_real_user, is_bot_global_admin)
+VALUES ($1, NULLIF($2, ''), $3, '{"lang":"vi-VN","coins":2304,"affection":0,"dm_ai_enabled":false}'::json, false, false, false, true, false)
+ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username, full_name = EXCLUDED.full_name,
+    is_bot = EXCLUDED.is_bot, is_real_user = EXCLUDED.is_real_user
+RETURNING id, full_name, username, COALESCE(is_bot_global_admin, false)`, user.ID, user.Username, fullName).
+		Scan(&record.ID, &record.FullName, &record.Username, &record.GlobalAdmin)
+	if err != nil {
+		return SessionUser{}, nil, err
+	}
+	return record, s.roles(record.ID, record.GlobalAdmin), nil
+}
+
+func (s *PanelStore) roles(id int64, admin bool) []string {
+	roles := []string{"user"}
+	if admin {
+		roles = append(roles, "global_admin")
+	}
+	if slices.Contains(s.owners, id) {
+		roles = append(roles, "owner")
+	}
+	return roles
+}
+
+func (s *PanelStore) UpdatePreferences(ctx context.Context, id int64, lang *string, mention *bool) (Profile, error) {
+	if lang != nil || mention != nil {
+		result, err := s.db.ExecContext(ctx, `
+UPDATE user_data SET
+    config = CASE WHEN $2::text IS NULL THEN config
+        ELSE jsonb_set(COALESCE(NULLIF(config::jsonb, 'null'::jsonb), '{}'::jsonb), '{lang}', to_jsonb($2::text))::json END,
+    waifu_mention = COALESCE($3::boolean, waifu_mention), updated_at = now()
+WHERE id = $1`, id, lang, mention)
+		if err != nil {
+			return Profile{}, err
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return Profile{}, err
+		}
+		if changed == 0 {
+			return Profile{}, sql.ErrNoRows
+		}
+	}
+	return s.Profile(ctx, id)
+}
 
 type Profile struct {
 	ID                  int64    `json:"id"`
@@ -59,13 +118,7 @@ func (s *PanelStore) Profile(ctx context.Context, id int64) (Profile, error) {
 		); err != nil {
 			return err
 		}
-		p.Roles = []string{"user"}
-		if admin {
-			p.Roles = append(p.Roles, "global_admin")
-		}
-		if slices.Contains(s.owners, id) {
-			p.Roles = append(p.Roles, "owner")
-		}
+		p.Roles = s.roles(id, admin)
 		var before, inBucket float64
 		var total int64
 		if err := tx.QueryRowContext(ctx, `

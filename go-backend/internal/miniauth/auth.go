@@ -19,7 +19,14 @@ import (
 
 const issuer = "waku"
 
-var ErrSessionExpired = errors.New("Mini App session expired")
+var (
+	ErrSessionExpired  = errors.New("Mini App session expired")
+	ErrLaunchMissing   = errors.New("initData is empty")
+	ErrLaunchMalformed = errors.New("malformed initData")
+	ErrLaunchInvalid   = errors.New("invalid initData signature")
+	ErrLaunchExpired   = errors.New("initData has expired")
+	ErrLaunchBot       = errors.New("bots cannot use the panel")
+)
 
 func digest(key, message []byte) []byte {
 	h := hmac.New(sha256.New, key)
@@ -38,17 +45,20 @@ type User struct {
 // VerifyLaunch checks Telegram initData with the bot token (not the third-party
 // Ed25519 flow). StartParam is just a navigation hint, never authorization.
 func VerifyLaunch(encoded, botToken string, now time.Time, ttl time.Duration) (user User, startParam string, err error) {
+	if strings.TrimSpace(encoded) == "" {
+		return User{}, "", ErrLaunchMissing
+	}
 	values, err := url.ParseQuery(encoded)
-	if err != nil || botToken == "" {
-		return User{}, "", errors.New("invalid initData")
+	if err != nil || values.Get("hash") == "" {
+		return User{}, "", ErrLaunchMalformed
+	}
+	if botToken == "" {
+		return User{}, "", ErrLaunchInvalid
 	}
 	keys := make([]string, 0, len(values))
 	for key, items := range values {
-		if len(items) != 1 {
-			return User{}, "", errors.New("duplicate initData field")
-		}
-		if key == "" || strings.ContainsAny(key, "=\r\n") || strings.ContainsAny(items[0], "\r\n") {
-			return User{}, "", errors.New("invalid initData field")
+		if len(items) != 1 || key == "" || strings.ContainsAny(key, "=\r\n") || strings.ContainsAny(items[0], "\r\n") {
+			return User{}, "", ErrLaunchMalformed
 		}
 		if key != "hash" {
 			keys = append(keys, key)
@@ -62,17 +72,22 @@ func VerifyLaunch(encoded, botToken string, now time.Time, ttl time.Duration) (u
 	got, err := hex.DecodeString(values.Get("hash"))
 	expected := digest(digest([]byte("WebAppData"), []byte(botToken)), []byte(strings.Join(check, "\n")))
 	if err != nil || !hmac.Equal(got, expected) {
-		return User{}, "", errors.New("invalid initData signature")
+		return User{}, "", ErrLaunchInvalid
 	}
 	dated, err := strconv.ParseInt(values.Get("auth_date"), 10, 64)
 	if err != nil || dated <= 0 {
-		return User{}, "", errors.New("invalid initData date")
+		return User{}, "", ErrLaunchMalformed
 	}
-	if age := now.Sub(time.Unix(dated, 0)); age < -time.Minute || (ttl > 0 && age > ttl) {
-		return User{}, "", errors.New("initData date is outside the accepted window")
+	if age := now.Sub(time.Unix(dated, 0)); age < -time.Minute {
+		return User{}, "", ErrLaunchInvalid
+	} else if ttl > 0 && age > ttl {
+		return User{}, "", ErrLaunchExpired
 	}
-	if err := json.Unmarshal([]byte(values.Get("user")), &user); err != nil || user.ID <= 0 || user.FirstName == "" || user.IsBot {
-		return User{}, "", errors.New("invalid Mini App user")
+	if err := json.Unmarshal([]byte(values.Get("user")), &user); err != nil || user.ID <= 0 || user.FirstName == "" {
+		return User{}, "", ErrLaunchMalformed
+	}
+	if user.IsBot {
+		return User{}, "", ErrLaunchBot
 	}
 	return user, values.Get("start_param"), nil
 }

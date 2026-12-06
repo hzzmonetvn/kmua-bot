@@ -26,7 +26,15 @@ go build -o /tmp/waku-panel-preview ./cmd/waku-panel-preview
 (cd .. && /tmp/waku-panel-preview -settings settings.toml)
 ```
 
-The preview binds to `127.0.0.1:8181` only. It serves `GET /api/me` and `GET /api/me/chats` using existing signed bearer sessions and read-only PostgreSQL transactions. It doesn't create sessions, expose edit routes, or serve the frontend. Don't route production traffic to it.
+The preview binds to `127.0.0.1:8181` only. By default it serves `GET /api/me` and `GET /api/me/chats` using existing signed bearer sessions and read-only PostgreSQL transactions.
+
+With an **isolated PostgreSQL database and a test bot's settings**, pass `-write-test-accounts` to also enable:
+
+- `POST /api/auth/telegram`: verify signed Telegram launch data and issue a compatible session.
+- `PATCH /api/me/config`: update only the signed-in user's language and mention preference.
+- `GET /api/me/quotes` and `DELETE /api/me/quotes/{link}`: list and delete the signed-in user's own quotes.
+
+The preview does not serve the frontend. Don't direct production traffic to it or enable writes against the production database. To exercise the SQL integration test, set `WAKU_TEST_POSTGRES_DSN` to a disposable, empty database named `waku_fixture` and run `go test ./internal/storage -run TestPanelAccountWritesAgainstLegacyPostgres`. The test creates fixture tables in that database.
 
 ## Telegram text preview
 

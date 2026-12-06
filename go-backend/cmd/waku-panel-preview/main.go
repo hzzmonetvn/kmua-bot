@@ -21,6 +21,7 @@ import (
 func run() error {
 	path := flag.String("settings", "settings.toml", "path to existing Waku settings")
 	port := flag.Int("port", 8181, "local preview port")
+	writeAccounts := flag.Bool("write-test-accounts", false, "enable login and profile writes against an isolated test database")
 	flag.Parse()
 	cfg, err := config.Load(*path)
 	if err != nil {
@@ -39,8 +40,17 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	handler := panel.Handler(store, key)
+	mode := "Read-only"
+	if *writeAccounts {
+		if cfg.Token == "" || cfg.WebAppInitDataTTL <= 0 || cfg.WebAppJWTTTL <= 0 {
+			return errors.New("account preview needs a bot token and positive initData/session lifetimes")
+		}
+		handler = panel.AccountHandler(store, key, cfg.Token, time.Duration(cfg.WebAppInitDataTTL)*time.Second, time.Duration(cfg.WebAppJWTTTL)*time.Second)
+		mode = "Test-write"
+	}
 	server := &http.Server{
-		Handler: panel.Handler(store, key), ReadHeaderTimeout: 5 * time.Second,
+		Handler: handler, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -55,7 +65,7 @@ func run() error {
 			_ = server.Close()
 		}
 	}()
-	fmt.Fprintf(os.Stderr, "Read-only Mini App preview listening on %s\n", listener.Addr())
+	fmt.Fprintf(os.Stderr, "%s Mini App preview listening on %s\n", mode, listener.Addr())
 	err = server.Serve(listener)
 	stop()
 	<-done
