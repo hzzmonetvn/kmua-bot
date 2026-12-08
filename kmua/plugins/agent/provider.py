@@ -118,6 +118,10 @@ def make_chat_model(
     """
     provider_name, model_name = _parse_spec(spec)
     cfg = _get_provider(provider_name)
+    # The 9router gateway routes by the full "cx/model" spec, so providers that
+    # ask for it must receive the spec verbatim instead of the bare model name.
+    if getattr(cfg, "keep_spec_as_model", False):
+        model_name = spec.strip()
     openai_provider = _make_openai_provider(provider_name)
     if cfg.type == "responses":
         return OpenAIResponsesModel(

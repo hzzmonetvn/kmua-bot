@@ -140,3 +140,32 @@ def test_moderation_functions_exist_for_registration():
         "get_group_member_info",
     ):
         assert callable(getattr(tools, name))
+
+
+def test_provider_keeps_prefixed_spec_when_flagged(monkeypatch):
+    """A gateway that routes by 'cx/model' must receive the spec verbatim."""
+    from kmua.plugins.agent import provider
+
+    calls = {}
+
+    class FakeModel:
+        def __init__(self, model_name=None, provider=None, **kw):
+            calls["model_name"] = model_name
+
+    monkeypatch.setattr(provider, "VideoCapableOpenAIChatModel", FakeModel)
+    monkeypatch.setattr(provider, "_make_openai_provider", lambda _n: object())
+    monkeypatch.setattr(
+        provider,
+        "_get_provider",
+        lambda _n: SimpleNamespace(type="chat_completions", keep_spec_as_model=True),
+    )
+    provider.make_chat_model("cx/codex-auto-review")
+    assert calls["model_name"] == "cx/codex-auto-review"
+
+    monkeypatch.setattr(
+        provider,
+        "_get_provider",
+        lambda _n: SimpleNamespace(type="chat_completions", keep_spec_as_model=False),
+    )
+    provider.make_chat_model("cx/codex-auto-review")
+    assert calls["model_name"] == "codex-auto-review"

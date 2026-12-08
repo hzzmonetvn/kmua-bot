@@ -33,6 +33,12 @@ class ProviderConfig(pydantic.BaseModel):
     Example: ``http://127.0.0.1:7890`` or ``socks5://user:pass@127.0.0.1:1080``.
     When unset, :attr:`_AppConfig.agent_proxy` is used as a fallback.
     """
+    keep_spec_as_model: bool = False
+    """Send the full "provider/model" spec as the model name.
+
+    Gateways that route by the prefixed spec (a 9router "cx/..." route, for
+    example) need this; the default sends only the bare model name.
+    """
 class SearchProviderConfig(pydantic.BaseModel):
     """Endpoint settings for one web search backend."""
     key: str = ""
