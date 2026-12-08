@@ -12,11 +12,11 @@ class GiftRarity(IntEnum):
 
 
 RARETY_DISPLAY_NAMES: dict[GiftRarity, str] = {
-    GiftRarity.COMMON: "凡芽",
-    GiftRarity.ENCHANTED: "灵植",
-    GiftRarity.RARE: "仪花",
-    GiftRarity.EPIC: "秘种",
-    GiftRarity.LEGENDARY: "禁华",
+    GiftRarity.COMMON: "Mầm thường",
+    GiftRarity.ENCHANTED: "Linh thảo",
+    GiftRarity.RARE: "Hoa nghi lễ",
+    GiftRarity.EPIC: "Hạt bí ẩn",
+    GiftRarity.LEGENDARY: "Cấm hoa",
 }
 
 
@@ -24,8 +24,8 @@ def get_rarity_display_name(rarity: int) -> str:
     try:
         rarity_enum = GiftRarity(rarity)
     except ValueError:
-        return "未知"
-    return RARETY_DISPLAY_NAMES.get(rarity_enum, "未知")
+        return "Không rõ"
+    return RARETY_DISPLAY_NAMES.get(rarity_enum, "Không rõ")
 
 
 class GiftID(StrEnum):
@@ -38,17 +38,17 @@ class GiftID(StrEnum):
 
 
 GIFT_DISPLAY_NAMES: dict[GiftID, str] = {
-    GiftID.SEVERED_GRASS_SILENCE: "默断之草",
-    GiftID.VOW_LOTUS_SEAL: "誓印之莲",
-    GiftID.AMARANTH_HEART_LAMP: "苋色心灯",
-    GiftID.FROST_FLOWER_WHISPER: "低语霜花",
-    GiftID.DAWN_BELL_HERB: "晓钟之草",
-    GiftID.OTHERWORLDLY_FLOWER: "异界之花",
+    GiftID.SEVERED_GRASS_SILENCE: "Cỏ Lặng Cắt Ký Ức",
+    GiftID.VOW_LOTUS_SEAL: "Sen Ấn Thệ Ước",
+    GiftID.AMARANTH_HEART_LAMP: "Đèn Tim Màu Dền",
+    GiftID.FROST_FLOWER_WHISPER: "Hoa Sương Thì Thầm",
+    GiftID.DAWN_BELL_HERB: "Cỏ Chuông Bình Minh",
+    GiftID.OTHERWORLDLY_FLOWER: "Hoa Dị Giới",
 }
 
 
 def get_display_name(gift_id: GiftID) -> str:
-    return GIFT_DISPLAY_NAMES.get(gift_id, "Otherworldly Flower")
+    return GIFT_DISPLAY_NAMES.get(gift_id, "Hoa Dị Giới")
 
 
 @dataclass(frozen=True)
@@ -64,53 +64,53 @@ class Gift:
 ALL_GIFTS: dict[GiftID, Gift] = {
     GiftID.SEVERED_GRASS_SILENCE: Gift(
         id=GiftID.SEVERED_GRASS_SILENCE,
-        description="花色褪尽, 草根断离; 记忆并非被抹去, 只是再也无人能够指认它曾经存在",
+        description="Sắc hoa phai tàn, rễ cỏ lìa đứt; ký ức không hề bị xóa, chỉ là chẳng còn ai có thể chỉ ra rằng nó từng tồn tại.",
         price=4721,
         effects={},
         consumable=True,
-        comment="清空记忆",
+        comment="Xóa ký ức",
     ),
     GiftID.VOW_LOTUS_SEAL: Gift(
         id=GiftID.VOW_LOTUS_SEAL,
-        description="以莲为誓，心如止水；愿君安然，无惧风浪",
+        description="Lấy sen làm lời thề, lòng tĩnh như nước; mong người bình an, không sợ gió sóng.",
         price=2473,
         effects={"duration": 7200, "passivation": 3.7},
         consumable=True,
-        comment="在一段时间内显著避免好感度变动",
+        comment="Trong một khoảng thời gian, giảm mạnh biến động độ thân thiết",
     ),
     GiftID.AMARANTH_HEART_LAMP: Gift(
         id=GiftID.AMARANTH_HEART_LAMP,
-        description="灯火未央，心之所向；苋色如霞，暖意绵长",
+        description="Ánh đèn chưa tắt, trái tim vẫn hướng về; sắc dền như ráng chiều, ấm áp miên man.",
         price=983,
         effects={"add_affection": 263, "duration": 1800},
         consumable=True,
-        comment="短暂地大幅提升好感度数值",
+        comment="Tạm thời tăng mạnh độ thân thiết",
     ),
     GiftID.FROST_FLOWER_WHISPER: Gift(
         id=GiftID.FROST_FLOWER_WHISPER,
-        description="花开静谧, 心亦无声; 洞悉万籁, 以观人心",
+        description="Hoa nở trong tĩnh lặng, lòng cũng không lời; nghe thấu vạn âm để nhìn rõ nhân tâm.",
         price=3701,
         effects={},
         consumable=True,
-        comment="查看当前对你的记忆",
+        comment="Xem ký ức hiện tại về bạn",
     ),
     GiftID.DAWN_BELL_HERB: Gift(
         id=GiftID.DAWN_BELL_HERB,
-        description="晓钟一响, 夜障皆消; 草叶拂霜, 晨光不灭",
+        description="Chuông sớm vừa ngân, màn đêm tan biến; lá cỏ phủ sương mà ánh bình minh vẫn không tắt.",
         price=4549,
         effects={"unblock": True, "immune_duration": 1800},
         consumable=True,
-        comment="解除被拉黑状态, 并在一段时间内免疫拉黑",
+        comment="Gỡ trạng thái bị chặn và miễn nhiễm bị chặn trong một thời gian",
     ),
 }
 
 OTHERWORLDLY_FLOWER = Gift(
     id=GiftID.OTHERWORLDLY_FLOWER,
-    description="本不应存在于此的花朵",
+    description="Một đóa hoa vốn không nên tồn tại ở nơi này.",
     price=9973,
     effects={},
     consumable=True,
-    comment="异常礼物, 不应出现",
+    comment="Quà bất thường, đáng lẽ không nên xuất hiện",
 )
 
 

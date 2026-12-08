@@ -9,7 +9,17 @@ from kmua import database, i18n, resources
 from kmua.common.memory_store import memttlcache
 from kmua.common.utils import is_explicit_reply
 from kmua.config import app_config
+from kmua.database.models import ChatConfig
 from kmua.services import manyacg
+
+
+def _bot_wake_keywords() -> list[str]:
+    keywords = [keyword.casefold() for keyword in app_config.bot_keywords if keyword.strip()]
+    if keywords:
+        return keywords
+    if app_config.nickname:
+        return [app_config.nickname.casefold()]
+    return []
 
 _BOTTLE_MSG_PREFIX = "bottle_msg:"
 _REPLY_INTENT_PREFIX = "bottle_reply_intent:"
@@ -27,7 +37,7 @@ async def word_reply(client: Client, message: pyrogram.types.Message):
     )
     await message.reply_chat_action(pyrogram.enums.ChatAction.TYPING)
     all_replies = []
-    word_dict = resources.get_word_dict()
+    word_dict = resources.get_word_dict(user_config.lang)
     for keyword, replies in word_dict.items():
         if keyword in text:
             all_replies.extend(replies)
@@ -39,6 +49,25 @@ async def word_reply(client: Client, message: pyrogram.types.Message):
         await message.reply_text(
             text=i18n.trl("bot.msg.reply.default", locale=user_config.lang)
         )
+
+
+async def bot_reply_if_enabled(
+    client: Client,
+    message: pyrogram.types.Message,
+    chat_config: ChatConfig | None = None,
+):
+    """Send a legacy word reply only when its independent group toggle is on."""
+    chat = message.chat
+    if not chat or chat.type not in (
+        pyrogram.enums.ChatType.GROUP,
+        pyrogram.enums.ChatType.SUPERGROUP,
+    ):
+        return
+    if chat_config is None:
+        chat_config = await database.get_chat_config(chat)
+    if not chat_config.bot_reply:
+        return
+    await word_reply(client, message)
 
 
 async def _base_filter_func(_, __, message: pyrogram.types.Message) -> bool:
@@ -77,7 +106,8 @@ async def _mention_me_filter_func(
     text = message.text or message.caption or ""
     if not text:
         return False
-    if app_config.nickname and app_config.nickname in text:
+    lowered = text.casefold()
+    if any(keyword in lowered for keyword in _bot_wake_keywords()):
         return True
     if not client.me:
         return False
@@ -151,7 +181,7 @@ _chat_command_filter = filters.command("chat") & _not_bottle_reply_filter
 
 @Client.on_message((_filter | _chat_command_filter) & _agent_disabled_filter, group=0)
 async def wake_simple_reply(client: Client, message: pyrogram.types.Message):
-    return await word_reply(client, message)
+    return await bot_reply_if_enabled(client, message)
 
 
-__all__ = ["word_reply", "wake_simple_reply"]
+__all__ = ["bot_reply_if_enabled", "word_reply", "wake_simple_reply"]

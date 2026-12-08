@@ -20,6 +20,10 @@ from kmua.loop_monitor import LoopLagMonitor
 from kmua.plugins.verify import verify as verify_plugin
 from kmua.session_health import SessionHealthMonitor
 from kmua.webapp.server import server as webapp_server
+from kmua.discordbot import start_discord_bot, stop_discord_bot
+from kmua.plugins.reload import complete_pending_reload_status
+from kmua.version import runtime_info_text
+from kmua.zalobot import start_zalo_bot, stop_zalo_bot
 
 
 def _get_commands_hash(commands_dict: dict[str, list[BotCommand]]) -> str:
@@ -143,7 +147,8 @@ async def init_bot(client: Client = client):
             i18n.t("bot.cmd.start", locale=app_config.lang),
         ),
         BotCommand("help", i18n.t("bot.cmd.help", locale=app_config.lang)),
-        BotCommand("setu", i18n.t("bot.cmd.setu", locale=app_config.lang)),
+        BotCommand("lang", i18n.t("bot.cmd.lang", locale=app_config.lang)),
+        BotCommand("seg", i18n.t("bot.cmd.seg", locale=app_config.lang)),
         BotCommand(
             "throwbottle", i18n.t("bot.cmd.throwbottle", locale=app_config.lang)
         ),
@@ -156,6 +161,8 @@ async def init_bot(client: Client = client):
         common_commands.append(
             BotCommand("forget", i18n.t("bot.cmd.forget", locale=app_config.lang))
         )
+        common_commands.append(BotCommand("compact", "Nén lịch sử trò chuyện AI"))
+        common_commands.append(BotCommand("autocompact", "Xem/đổi ngưỡng tự động nén lịch sử (tokens)"))
     group_common_commands = [
         BotCommand("waifu", i18n.t("bot.cmd.waifu", locale=app_config.lang)),
         BotCommand(
@@ -178,6 +185,9 @@ async def init_bot(client: Client = client):
         BotCommand("botdemote", i18n.t("bot.cmd.botdemote", locale=app_config.lang)),
         BotCommand("config", i18n.t("bot.cmd.config", locale=app_config.lang)),
         BotCommand("greet", i18n.t("bot.cmd.greet", locale=app_config.lang)),
+        BotCommand("agentmd", "Cài đặt agent.md (chỉ dẫn riêng) cho nhóm"),
+        BotCommand("clean", "Xoá tin nhắn đang reply"),
+        BotCommand("cleanall", "Xoá tin nhắn bot sau mốc reply"),
     ]
     # Only advertised when the panel is actually reachable: a listed command that
     # replies "not enabled" is worse than no command.
@@ -194,6 +204,8 @@ async def init_bot(client: Client = client):
             "randmyavatar", i18n.t("bot.cmd.randmyavatar", locale=app_config.lang)
         ),
         BotCommand("reload", i18n.t("bot.cmd.reload", locale=app_config.lang)),
+        BotCommand("info", i18n.t("bot.cmd.info", locale=app_config.lang)),
+        BotCommand("config", i18n.t("bot.cmd.config", locale=app_config.lang)),
     ]
 
     # 构建命令字典用于检查
@@ -241,6 +253,7 @@ async def init_bot(client: Client = client):
 
     if app_config.agent and app_config.agent_sticker_memory:
         from kmua.plugins.agent import sticker_memory, sticker_vec
+        from kmua.plugins.agent import sticker_vec
 
         embed_dims = await sticker_memory.ensure_embed_dimensions()
         await sticker_vec.init(embed_dims)
@@ -278,7 +291,16 @@ async def init_bot(client: Client = client):
     await _setup_menu_button(client)
 
     common.jobqueue.start()
+    try:
+        await start_discord_bot()
+    except Exception as e:
+        logger.error(f"Failed to start Discord AI chat: {e.__class__.__name__}: {e}")
+    try:
+        await start_zalo_bot()
+    except Exception as e:
+        logger.error(f"Failed to start Zalo bot: {e.__class__.__name__}: {e}")
     logger.success(i18n.t("log.inited", locale=app_config.lang))
+    await complete_pending_reload_status(client)
 
 
 async def _setup_menu_button(client: Client) -> None:
@@ -322,27 +344,27 @@ async def stop_bot(client: Client = client):
     if app_config.agent:
         try:
             from kmua.plugins.agent.tools import close_workspace_agentfs
-
             await close_workspace_agentfs()
             logger.debug("Workspace sessions closed")
         except Exception as e:
             logger.warning(f"Error closing workspace sessions: {e}")
-
     # Close proxied HTTP clients (agent model requests)
     try:
         from kmua.common.http import close_agent_http_clients
-
         await close_agent_http_clients()
         logger.debug("Agent proxy HTTP clients closed")
     except Exception as e:
         logger.warning(f"Error closing agent HTTP clients: {e}")
-
+    await stop_discord_bot()
+    await stop_zalo_bot()
+    await webapp_server.stop()
     common.jobqueue.shutdown()
     await db.close_db()
     logger.success(i18n.t("log.exit", locale=app_config.lang))
 
 
 async def main():
+    logger.info("\n" + runtime_info_text())
     await db.init_db()
 
     # Start event-loop lag monitor (helps diagnose freezes: logs a warning and
@@ -355,13 +377,12 @@ async def main():
             native_dump_timeout=app_config.loop_monitor_native_dump_timeout,
         )
         loop_monitor.start()
-
     # Start the HTTP server (Mini App panel and/or health endpoints). Started
     # before the client connects so /health answers 503 while the bot is still
     # coming up, rather than refusing the connection outright.
     if app_config.webapp or app_config.health_check_enabled:
         await webapp_server.start()
-
+    await webapp_server.start()
     await client.start()
 
     # Start Telegram session health monitor (force-restarts zombie sessions
@@ -383,13 +404,10 @@ async def main():
     await client.stop()  # type: ignore
 
     await webapp_server.stop()
-
     if session_health:
         await session_health.stop()
-
     if loop_monitor:
         await loop_monitor.stop()
-
 
 if __name__ == "__main__":
     if app_config.automigrate:

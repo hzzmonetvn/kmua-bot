@@ -11,13 +11,24 @@ permissions server-side before reading or writing anything.
 """
 
 import pyrogram
-from pyrogram.client import Client
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from kmua import common, database
 from kmua.config import app_config
 from kmua.i18n import i18n
 from kmua.webapp.auth import build_chat_start_param
+
+
+_FALLBACK_TEXT = {
+    "bot.button.chat_panel": "⚙️ Mở bảng cấu hình Waku",
+    "bot.msg.panel_unavailable": "Mini App chưa được cấu hình hoặc chưa sẵn sàng.",
+    "bot.msg.chat_panel": "Mở bảng cấu hình Waku cho nhóm này:",
+}
+
+
+def _t(key: str, lang: str) -> str:
+    text = i18n.t(key, locale=lang)
+    return _FALLBACK_TEXT.get(key, text) if text == key else text
 
 
 def panel_available() -> bool:
@@ -55,13 +66,15 @@ def chat_panel_button(chat_id: int, lang: str) -> InlineKeyboardButton | None:
     if url is None:
         return None
     return InlineKeyboardButton(
-        i18n.t("bot.button.chat_panel", locale=lang),
+        _t("bot.button.chat_panel", lang),
         url=url,
     )
 
 
-@Client.on_message(pyrogram.filters.command("panel") & pyrogram.filters.group, group=0)
-async def panel_group_cmd(client: Client, message: pyrogram.types.Message):
+@pyrogram.Client.on_message(
+    pyrogram.filters.command("panel") & pyrogram.filters.group, group=0
+)
+async def panel_group_cmd(client: pyrogram.Client, message: pyrogram.types.Message):
     """Open this group's page in the panel.
 
     Same permission check as /config, since it leads to the same settings. The reply
@@ -70,8 +83,6 @@ async def panel_group_cmd(client: Client, message: pyrogram.types.Message):
     """
     user = message.sender_chat or message.from_user
     chat = message.chat
-    if not chat or chat.id is None or not user:
-        return
     chat_config = await database.get_chat_config(chat)
     lang = chat_config.lang
 
@@ -81,10 +92,10 @@ async def panel_group_cmd(client: Client, message: pyrogram.types.Message):
 
     button = chat_panel_button(chat.id, lang)
     if button is None:
-        await message.reply(text=i18n.t("bot.msg.panel_unavailable", locale=lang))
+        await message.reply(text=_t("bot.msg.panel_unavailable", lang))
         return
 
     await message.reply(
-        text=i18n.t("bot.msg.chat_panel", locale=lang),
+        text=_t("bot.msg.chat_panel", lang),
         reply_markup=InlineKeyboardMarkup([[button]]),
     )

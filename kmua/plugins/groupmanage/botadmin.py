@@ -5,7 +5,6 @@ from kmua import common, database, i18n
 from kmua.common import ops
 from kmua.common.utils import is_explicit_reply
 from kmua.config import app_config
-
 _RESULT_MESSAGE_KEYS = {
     ops.BotAdminResult.INVALID_TARGET: "bot.msg.botadmin.invalid_user",
     ops.BotAdminResult.TARGET_IS_UPSTREAM: "bot.msg.botadmin.target_is_upstream",
@@ -14,6 +13,7 @@ _RESULT_MESSAGE_KEYS = {
     ops.BotAdminResult.USER_NOT_IN_CHAT: "bot.msg.botadmin.user_not_in_chat",
     ops.BotAdminResult.ALREADY_SET: "bot.msg.botadmin.already_set",
 }
+from kmua import common, database, enums, i18n
 
 
 @Client.on_message(
@@ -27,7 +27,7 @@ async def set_user_bot_admin_in_chat(client: Client, message: pyrogram.types.Mes
     if not chat or chat.id is None or not user or user.id is None:
         return
     chat_config = await database.get_chat_config(chat)
-    if not await common.can_user_manage_bot_in_chat(user, chat):
+    if not await common.can_user_manage_bot_in_chat(user, chat, "promote"):
         await message.reply(
             i18n.t("bot.msg.no_permission_group", locale=chat_config.lang)
         )

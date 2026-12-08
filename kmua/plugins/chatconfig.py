@@ -1,3 +1,5 @@
+import asyncio
+
 import pyrogram
 from pyrogram.client import Client
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -6,6 +8,21 @@ from kmua import common, database
 from kmua.database.models import ChatConfig
 from kmua.i18n import i18n
 from kmua.plugins.panel import chat_panel_button
+
+_SAVE_AUTO_DELETE_SECONDS = 5
+
+
+async def _delete_message_later(
+    message: pyrogram.types.Message | None,
+    delay: int = _SAVE_AUTO_DELETE_SECONDS,
+) -> None:
+    if message is None:
+        return
+    await asyncio.sleep(delay)
+    try:
+        await message.delete()
+    except Exception:
+        pass
 
 
 class ChatConfigMarkup:
@@ -19,10 +36,9 @@ class ChatConfigMarkup:
         self.lang = lang
         self.chat_id = chat_id
 
-    def get_status_emoji(self, boolean: bool):
-        if boolean:
-            return "✔️"
-        return "❌"
+    def format_toggle_label(self, text: str, boolean: bool):
+        status = "✔️" if boolean else "❌"
+        return f"{status} {text}"
 
     def get_callback_data(self, key: str):
         return f"config_chat toggle {key}"
@@ -32,64 +48,80 @@ class ChatConfigMarkup:
             [
                 [
                     InlineKeyboardButton(
-                        f"{i18n.t('bot.button.chat_config.waifu', locale=self.lang)} {self.get_status_emoji(self.chat_config.waifu_enabled)}",
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.waifu', locale=self.lang), self.chat_config.waifu_enabled)}",
                         callback_data=self.get_callback_data("waifu_enabled"),
                     ),
                     InlineKeyboardButton(
-                        f"{i18n.t('bot.button.chat_config.delete_events', locale=self.lang)} {self.get_status_emoji(self.chat_config.delete_events_enabled)}",
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.delete_events', locale=self.lang), self.chat_config.delete_events_enabled)}",
                         callback_data=self.get_callback_data("delete_events_enabled"),
                     ),
                     InlineKeyboardButton(
-                        f"{i18n.t('bot.button.chat_config.quote_pin_message', locale=self.lang)} {self.get_status_emoji(self.chat_config.quote_pin_message)}",
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.quote_pin_message', locale=self.lang), self.chat_config.quote_pin_message)}",
                         callback_data=self.get_callback_data("quote_pin_message"),
                     ),
                 ],
                 [
                     InlineKeyboardButton(
-                        f"{i18n.t('bot.button.chat_config.ai_reply', locale=self.lang)} {self.get_status_emoji(self.chat_config.ai_reply)}",
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.ai_reply', locale=self.lang), self.chat_config.ai_reply)}",
                         callback_data=self.get_callback_data("ai_reply"),
                     ),
                     InlineKeyboardButton(
-                        f"{i18n.t('bot.button.chat_config.ai_comment', locale=self.lang)} {self.get_status_emoji(self.chat_config.ai_comment)}",
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.bot_reply', locale=self.lang), self.chat_config.bot_reply)}",
+                        callback_data=self.get_callback_data("bot_reply"),
+                    ),
+                ],
+                [
+                    InlineKeyboardButton(
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.ai_comment', locale=self.lang), self.chat_config.ai_comment)}",
                         callback_data=self.get_callback_data("ai_comment"),
                     ),
                     InlineKeyboardButton(
-                        f"{i18n.t('bot.button.chat_config.group_memory_enabled', locale=self.lang)} {self.get_status_emoji(self.chat_config.group_memory_enabled)}",
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.group_memory_enabled', locale=self.lang), self.chat_config.group_memory_enabled)}",
                         callback_data=self.get_callback_data("group_memory_enabled"),
                     ),
                 ],
                 [
                     InlineKeyboardButton(
-                        f"{i18n.t('bot.button.chat_config.setu_enabled', locale=self.lang)} {self.get_status_emoji(self.chat_config.setu_enabled)}",
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.setu_enabled', locale=self.lang), self.chat_config.setu_enabled)}",
                         callback_data=self.get_callback_data("setu_enabled"),
                     ),
                     InlineKeyboardButton(
-                        f"{i18n.t('bot.button.chat_config.unpin_channel_pin_enabled', locale=self.lang)} {self.get_status_emoji(self.chat_config.unpin_channel_pin_enabled)}",
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.unpin_channel_pin_enabled', locale=self.lang), self.chat_config.unpin_channel_pin_enabled)}",
                         callback_data=self.get_callback_data(
                             "unpin_channel_pin_enabled"
                         ),
                     ),
                     InlineKeyboardButton(
-                        f"{i18n.t('bot.button.chat_config.convert_b23_enabled', locale=self.lang)} {self.get_status_emoji(self.chat_config.convert_b23_enabled)}",
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.convert_b23_enabled', locale=self.lang), self.chat_config.convert_b23_enabled)}",
                         callback_data=self.get_callback_data("convert_b23_enabled"),
                     ),
                 ],
                 [
                     InlineKeyboardButton(
-                        f"{i18n.t('bot.button.chat_config.parse_artwork_enabled', locale=self.lang)} {self.get_status_emoji(self.chat_config.parse_artwork_enabled)}",
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.parse_artwork_enabled', locale=self.lang), self.chat_config.parse_artwork_enabled)}",
                         callback_data=self.get_callback_data("parse_artwork_enabled"),
                     ),
                     InlineKeyboardButton(
-                        f"{i18n.t('bot.button.chat_config.pick_bottle_enabled', locale=self.lang)} {self.get_status_emoji(self.chat_config.pick_bottle_enabled)}",
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.pick_bottle_enabled', locale=self.lang), self.chat_config.pick_bottle_enabled)}",
                         callback_data=self.get_callback_data("pick_bottle_enabled"),
                     ),
                 ],
                 [
                     InlineKeyboardButton(
-                        f"{i18n.t('bot.button.chat_config.ai_reply_other_bots_enabled', locale=self.lang)} {self.get_status_emoji(self.chat_config.ai_reply_other_bots_enabled)}",
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.ai_reply_other_bots_enabled', locale=self.lang), self.chat_config.ai_reply_other_bots_enabled)}",
                         callback_data=self.get_callback_data(
                             "ai_reply_other_bots_enabled"
                         ),
+                    ),
+                    InlineKeyboardButton(
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.agent_group_manage_enabled', locale=self.lang), self.chat_config.agent_group_manage_enabled)}",
+                        callback_data=self.get_callback_data(
+                            "agent_group_manage_enabled"
+                        ),
+                    ),
+                    InlineKeyboardButton(
+                        f"{self.format_toggle_label(i18n.t('bot.button.chat_config.agent_schedule_enabled', locale=self.lang), self.chat_config.agent_schedule_enabled)}",
+                        callback_data=self.get_callback_data("agent_schedule_enabled"),
                     ),
                 ],
                 [
@@ -126,7 +158,7 @@ async def config_chat_cmd(client: Client, message: pyrogram.types.Message):
     chat = message.chat
     if not user or not chat:
         return
-    if not await common.can_user_manage_bot_in_chat(user, chat):
+    if not await common.can_user_manage_bot_in_chat(user, chat, "change_info"):
         chat_config = await database.get_chat_config(chat)
         lang = chat_config.lang
         await message.reply(
@@ -148,7 +180,7 @@ async def config_chat(client: Client, callback_query: pyrogram.types.CallbackQue
         return
     chat = message.chat
     user = callback_query.from_user
-    if not await common.can_user_manage_bot_in_chat(user, chat):
+    if not await common.can_user_manage_bot_in_chat(user, chat, "change_info"):
         user_config = await database.get_user_config(user)
         await callback_query.answer(
             text=i18n.t("bot.msg.no_permission_group", locale=user_config.lang),
@@ -175,6 +207,8 @@ async def config_chat(client: Client, callback_query: pyrogram.types.CallbackQue
                 chat_config.quote_pin_message = not chat_config.quote_pin_message
             case "ai_reply":
                 chat_config.ai_reply = not chat_config.ai_reply
+            case "bot_reply":
+                chat_config.bot_reply = not chat_config.bot_reply
             case "setu_enabled":
                 chat_config.setu_enabled = not chat_config.setu_enabled
             case "convert_b23_enabled":
@@ -195,6 +229,12 @@ async def config_chat(client: Client, callback_query: pyrogram.types.CallbackQue
                 )
             case "verify_enabled":
                 chat_config.verify_enabled = not chat_config.verify_enabled
+            case "agent_group_manage_enabled":
+                chat_config.agent_group_manage_enabled = (
+                    not chat_config.agent_group_manage_enabled
+                )
+            case "agent_schedule_enabled":
+                chat_config.agent_schedule_enabled = not chat_config.agent_schedule_enabled
             case _:
                 await callback_query.answer(
                     text=i18n.t("bot.msg.unknown_operation", locale=lang),
@@ -210,4 +250,6 @@ async def config_chat(client: Client, callback_query: pyrogram.types.CallbackQue
             text=i18n.t("bot.msg.group_config_saved", locale=lang),
             reply_markup=None,  # type: ignore
         )
+        asyncio.create_task(_delete_message_later(callback_query.message))
+        asyncio.create_task(_delete_message_later(callback_query.message.reply_to_message))
         return

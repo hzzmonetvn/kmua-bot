@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 import sys
 from datetime import timedelta
 
@@ -19,7 +19,7 @@ class InterceptHandler(logging.Handler):
 logger.remove()
 
 logger.add(
-    "logs/kmua.log",
+    "logs/waku.log",
     rotation="04:00",
     enqueue=True,
     encoding="utf-8",

@@ -23,7 +23,7 @@ from kmua.services.manyacg import (
 from . import utils
 
 httpx_client = httpx.AsyncClient(
-    base_url=app_config.manyacg_api_url, timeout=30, headers={"User-Agent": "KMUA Bot"}
+    base_url=app_config.manyacg_api_url, timeout=30, headers={"User-Agent": "WAKU Bot"}
 )
 
 
@@ -148,8 +148,8 @@ async def parse_artwork(client: PyrogramClient, message: pyrogram.types.Message)
         logger.error(f"parse_artwork error: {e.__class__.__name__}:{e}")
 
 
-@PyrogramClient.on_message(pyrogram.filters.command("setu"), group=0)
-async def setu_command(client: PyrogramClient, message: pyrogram.types.Message):
+@PyrogramClient.on_message(pyrogram.filters.command("seg"), group=0)
+async def seg_command(client: PyrogramClient, message: pyrogram.types.Message):
     if not manyacg_client:
         return
     chat = message.chat
@@ -214,7 +214,7 @@ async def setu_command(client: PyrogramClient, message: pyrogram.types.Message):
             has_spoiler=artwork.r18,
         )
     except Exception as e:
-        logger.error(f"setu_command error: {e.__class__.__name__}:{e}")
+        logger.error(f"seg_command error: {e.__class__.__name__}:{e}")
         await message.reply(
             i18n.t("bot.msg.manyacg.setu_error", locale=lang),
         )

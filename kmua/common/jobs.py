@@ -1,6 +1,7 @@
 import datetime
 from collections.abc import Callable
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from apscheduler.job import Job
 from apscheduler.jobstores.memory import MemoryJobStore
@@ -10,6 +11,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
+from kmua.config import app_config
 from kmua.database.db import sync_engine
 from kmua.logger import logger
 
@@ -41,6 +43,7 @@ class _TaskScheduler:
         args: list | None = None,
         kwargs: dict | None = None,
         replace_existing: bool = True,
+        misfire_grace_time: int = 60,
     ) -> Job:
         """添加任务，如果持久化失败则回退到内存存储
 
@@ -65,6 +68,8 @@ class _TaskScheduler:
                 kwargs=kwargs or {},
                 replace_existing=replace_existing,
                 jobstore="default",
+                misfire_grace_time=misfire_grace_time,
+                coalesce=True,
             )
             return job
         except ValueError as e:
@@ -82,6 +87,8 @@ class _TaskScheduler:
                     kwargs=kwargs or {},
                     replace_existing=replace_existing,
                     jobstore="memory",
+                    misfire_grace_time=misfire_grace_time,
+                    coalesce=True,
                 )
                 logger.info(
                     f"Job '{id}' added to memory storage (will NOT survive restart)"
@@ -126,6 +133,7 @@ class _TaskScheduler:
         args: list | None = None,
         kwargs: dict | None = None,
         replace_existing: bool = True,
+        misfire_grace_time: int = 60,
     ) -> Job:
         """添加一次性任务
 
@@ -150,6 +158,7 @@ class _TaskScheduler:
             args=args,
             kwargs=kwargs,
             replace_existing=replace_existing,
+            misfire_grace_time=misfire_grace_time,
         )
 
     def add_interval_job(
@@ -212,7 +221,7 @@ class _TaskScheduler:
         hour: int | str = 0,
         minute: int | str = 0,
         second: int | str = 0,
-        timezone: datetime.tzinfo = datetime.timezone(datetime.timedelta(hours=8)),
+        timezone: datetime.tzinfo | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
         args: list | None = None,
@@ -237,6 +246,15 @@ class _TaskScheduler:
         Returns:
             APScheduler Job 实例
         """
+        if timezone is None:
+            try:
+                timezone = ZoneInfo(app_config.timezone)
+            except ZoneInfoNotFoundError:
+                logger.warning(
+                    f"Invalid timezone '{app_config.timezone}', falling back to Asia/Ho_Chi_Minh"
+                )
+                timezone = ZoneInfo("Asia/Ho_Chi_Minh")
+
         trigger = CronTrigger(
             hour=hour,
             minute=minute,

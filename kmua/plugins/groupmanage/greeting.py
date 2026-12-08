@@ -14,7 +14,7 @@ async def set_greeting_command(client: Client, message: pyrogram.types.Message):
     if not chat or chat.id is None or not user:
         return
     chat_config = await database.get_chat_config(chat)
-    if not await common.can_user_manage_bot_in_chat(user, chat):
+    if not await common.can_user_manage_bot_in_chat(user, chat, "change_info"):
         await message.reply(
             i18n.t("bot.msg.no_permission_group", locale=chat_config.lang)
         )
@@ -90,6 +90,11 @@ async def greeting_new_member(client: Client, message: pyrogram.types.Message):
     db_chat = await database.get_chat_by_id(chat.id)
     if db_chat is None:
         return
+    me = client.me
+    if me is not None and any(member.id == me.id for member in message.new_chat_members):
+        await database.upsert_chat(chat)
+        logger.info(f"Waku joined Telegram group: title={chat.title!r} id={chat.id}")
+        db_chat = await database.upsert_chat(chat)
     chat_config = db_chat.chat_config
     if not chat_config.greeting:
         return

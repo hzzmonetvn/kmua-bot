@@ -2,9 +2,16 @@
 .github/
 docs/
 .venv/
-.git
-__pycache__
+.git/
+.agentfs/
+.ruff_cache/
+.pytest_cache/
+__pycache__/
 *.pyc
+*.pyo
+node_modules/
+webapp/node_modules/
+.pnpm-store/
 *.md
 docker-compose.yml
 data/
@@ -16,3 +23,7 @@ webapp/dist/
 kmua/webapp/dist/
 # Local browser development credentials and signed test launch data must not ship.
 webapp/.env.local
+pgdata/
+.env
+*.session
+*.session-journal

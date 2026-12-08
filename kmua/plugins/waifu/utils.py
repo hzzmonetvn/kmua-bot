@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import html
 import os
 from collections.abc import AsyncGenerator

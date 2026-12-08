@@ -1,4 +1,4 @@
-"""
+﻿"""
 Infographic API integration plugin
 Renders infographic syntax to images via infographic-api
 """

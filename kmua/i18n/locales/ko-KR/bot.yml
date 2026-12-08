@@ -1,6 +1,15 @@
 bot:
   msg:
     lang_changed: 언어가 {lang}으로 변경되었어요.
+    private_start: |
+      Nya~
+      /lang 명령으로 봇 언어를 변경할 수 있어요.
+    dm_ai_disabled: "DM chat is currently disabled by default. Open /start and turn on Chat DM if you want the bot to reply here."
+    dm_ai_toggle_enabled: "DM chat enabled."
+    dm_ai_toggle_disabled: "DM chat disabled."
+    group_start: |
+      Hi~
+      이 그룹에서는 /lang 명령으로 봇 언어를 변경할 수 있어요.
     no_permission_group: 이 그룹에서 봇을 관리할 권한이 없어요!
     group_config: 버튼을 눌러 그룹 설정을 변경하세요!
     chat_panel: 버튼을 눌러 패널에서 이 그룹을 설정하세요
@@ -10,9 +19,11 @@ bot:
     refresh_failed: 새로고침에 실패했어요. 잠시 후에 다시 시도해주세요.
     refresh_success: 새로고침 성공!
     refreshing_avatar: 프로필 사진을 새로고침하는 중...
-    cleanning: kmua가 방을 청소하는 중...
+    cleanning: waku가 방을 청소하는 중...
     sync_members_cd: 너무 자주 사용하면 안돼요! 잠시 후에 다시 시도해주세요.
     sync_members_done: 동기화 완료! {count}명의 멤버를 정리했어요.
+    sync_members_start: 그룹 멤버를 동기화하는 중...
+    sync_members_error: 실패했어요. 봇에게 관리자 권한을 부여한 뒤 다시 시도해주세요.
     b23_converted: "{real_url}"
     b23_converted_group: |
       {real_url}
@@ -58,7 +69,7 @@ bot:
       /t - 칭호 얻기 | 칭호 선물하기
       /td - 내 칭호 삭제
       /sett - /t 명령어 권한 변경
-      /setu - 숭한 짤 좀... (/ω＼*)
+      /seg - 숭한 짤 좀... (/ω＼*)
       /greet - 그룹 환영 메시지 설정
       /id - 채팅 ID 얻기
       /ip - IP/도메인 정보 조회
@@ -264,11 +275,13 @@ bot:
     sett: 칭호 권한 변경
     id: 채팅 ID 얻기
     ip: IP 정보 얻기
-    setu: 숭한 짤
+    seg: 숭한 짤
     config: 그룹 설정 변경
     greet: 환영 메시지 설정
     help: 도움말|더보기
   button:
+    dm_ai_on: "Chat DM: ON"
+    dm_ai_off: "Chat DM: OFF"
     back: 뒤로
     repo: 소스 코드
     docs: 전체 설명서
@@ -284,6 +297,7 @@ bot:
       delete_events: 이벤트 메시지 삭제
       quote_pin_message: 인용 메시지 고정
       ai_reply: AI 답장
+      bot_reply: 기본 키워드 답장
       ai_reply_other_bots_enabled: 다른 봇에 응답
       ai_comment: AI 댓글
       setu_enabled: 랜덤 숭한 짤
@@ -309,6 +323,7 @@ bot:
     title_permissions:
       can_change_info: 정보 변경
       can_delete_messages: 메시지 삭제
+      can_manage_tags: 태그 관리
       can_edit_messages: 메시지 수정
       can_restrict_members: 멤버 차단
       can_invite_users: 유저 초대

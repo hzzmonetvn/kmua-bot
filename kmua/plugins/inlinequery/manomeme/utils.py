@@ -1,4 +1,4 @@
-import re
+﻿import re
 
 from pyrogram import types
 
@@ -17,25 +17,25 @@ markup_anan_tips = types.InlineKeyboardMarkup(
     [
         [
             types.InlineKeyboardButton(
-                text="病娇",
+                text="Yandere",
                 switch_inline_query_current_chat="ms anan 病娇 ",
             ),
             types.InlineKeyboardButton(
-                text="生气",
+                text="Giận dữ",
                 switch_inline_query_current_chat="ms anan 生气 ",
             ),
         ],
         [
             types.InlineKeyboardButton(
-                text="害羞",
+                text="Xấu hổ",
                 switch_inline_query_current_chat="ms anan 害羞 ",
             ),
             types.InlineKeyboardButton(
-                text="无语",
+                text="Cạn lời",
                 switch_inline_query_current_chat="ms anan 无语 ",
             ),
             types.InlineKeyboardButton(
-                text="开心",
+                text="Vui vẻ",
                 switch_inline_query_current_chat="ms anan 开心 ",
             ),
         ],
@@ -46,25 +46,25 @@ markup_trial_ema_tips = types.InlineKeyboardMarkup(
     [
         [
             types.InlineKeyboardButton(
-                text="赞同",
+                text="Đồng ý",
                 switch_inline_query_current_chat="ms trial 艾玛 赞同 ",
             ),
             types.InlineKeyboardButton(
-                text="疑问",
+                text="Nghi vấn",
                 switch_inline_query_current_chat="ms trial 艾玛 疑问 ",
             ),
         ],
         [
             types.InlineKeyboardButton(
-                text="反驳",
+                text="Phản bác",
                 switch_inline_query_current_chat="ms trial 艾玛 反驳 ",
             ),
             types.InlineKeyboardButton(
-                text="伪证",
+                text="Ngụy chứng",
                 switch_inline_query_current_chat="ms trial 艾玛 伪证 ",
             ),
             types.InlineKeyboardButton(
-                text="魔法",
+                text="Ma pháp",
                 switch_inline_query_current_chat="ms trial 艾玛 魔法 ",
             ),
         ],
@@ -75,25 +75,25 @@ markup_trial_hiro_tips = types.InlineKeyboardMarkup(
     [
         [
             types.InlineKeyboardButton(
-                text="伪证",
+                text="Ngụy chứng",
                 switch_inline_query_current_chat="ms trial 希罗 伪证 ",
             ),
             types.InlineKeyboardButton(
-                text="反驳",
+                text="Phản bác",
                 switch_inline_query_current_chat="ms trial 希罗 反驳 ",
             ),
         ],
         [
             types.InlineKeyboardButton(
-                text="赞同",
+                text="Đồng ý",
                 switch_inline_query_current_chat="ms trial 希罗 赞同 ",
             ),
             types.InlineKeyboardButton(
-                text="疑问",
+                text="Nghi vấn",
                 switch_inline_query_current_chat="ms trial 希罗 疑问 ",
             ),
             types.InlineKeyboardButton(
-                text="魔法",
+                text="Ma pháp",
                 switch_inline_query_current_chat="ms trial 希罗 魔法 ",
             ),
         ],
@@ -101,31 +101,31 @@ markup_trial_hiro_tips = types.InlineKeyboardMarkup(
 )
 
 result_anan_tips: types.InlineQueryResultArticle = types.InlineQueryResultArticle(
-    title="安安说",
-    input_message_content=types.InputTextMessageContent(message_text="让吾辈「说话」"),
-    description="用法: ms anan [表情] [文本]",
-    thumb_url="https://kmua.unv.app/assets/manosaba/anan_example.webp",
+    title="An An nói",
+    input_message_content=types.InputTextMessageContent(message_text="Hãy để mình nói gì đó đi~"),
+    description="Cách dùng: ms anan [biểu cảm] [nội dung]",
+    thumb_url="https://waku.unv.app/assets/manosaba/anan_example.webp",
     reply_markup=markup_anan_tips,
 )
 
 result_trial_ema_tips: types.InlineQueryResultAnimation = (
     types.InlineQueryResultAnimation(
-        title="辩论-艾玛",
-        description="开始穷举",
-        animation_url="https://kmua.unv.app/assets/manosaba/trial_ema.mp4",
-        thumb_url="https://kmua.unv.app/assets/manosaba/trial_ema_static.jpg",
-        caption="选择「在意的地方」",
+        title="Tranh luận - Emma",
+        description="Bắt đầu liệt kê lựa chọn",
+        animation_url="https://waku.unv.app/assets/manosaba/trial_ema.mp4",
+        thumb_url="https://waku.unv.app/assets/manosaba/trial_ema_static.jpg",
+        caption="Chọn điểm bạn để ý",
         reply_markup=markup_trial_ema_tips,
     )
 )
 
 result_trial_hiro_tips: types.InlineQueryResultAnimation = (
     types.InlineQueryResultAnimation(
-        title="辩论-希罗",
-        description="神秘伪证女",
-        animation_url="https://kmua.unv.app/assets/manosaba/trial_hiro.mp4",
-        thumb_url="https://kmua.unv.app/assets/manosaba/trial_hiro_static.jpg",
-        caption="开始你的伪证",
+        title="Tranh luận - Hiro",
+        description="Cô gái ngụy chứng bí ẩn",
+        animation_url="https://waku.unv.app/assets/manosaba/trial_hiro.mp4",
+        thumb_url="https://waku.unv.app/assets/manosaba/trial_hiro_static.jpg",
+        caption="Bắt đầu ngụy chứng của bạn",
         reply_markup=markup_trial_hiro_tips,
     )
 )

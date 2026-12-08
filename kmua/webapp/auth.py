@@ -28,7 +28,7 @@ from kmua.config import app_config
 from kmua.webapp.errors import ErrorCode, unauthorized
 
 _JWT_ALGORITHM = "HS256"
-_JWT_ISSUER = "kmua"
+_JWT_ISSUER = "waku"
 
 # Telegram's fixed HMAC salt for Mini App initData.
 # https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
@@ -83,7 +83,7 @@ def _jwt_secret() -> str:
         _warn_if_secret_is_weak(configured)
         return configured
     return hmac.new(
-        app_config.token.encode(), b"kmua-webapp-jwt", hashlib.sha256
+        app_config.token.encode(), b"waku-webapp-jwt", hashlib.sha256
     ).hexdigest()
 
 
@@ -128,7 +128,9 @@ def verify_init_data(
 
     token = bot_token if bot_token is not None else app_config.token
     if not token:
-        raise unauthorized(ErrorCode.INIT_DATA_INVALID, "Bot token is not configured")
+        raise unauthorized(
+            ErrorCode.INIT_DATA_INVALID, "Bot token is not configured"
+        )
 
     try:
         pairs = parse_qsl(init_data_raw, strict_parsing=True, keep_blank_values=True)
@@ -193,9 +195,7 @@ def _parse_user(raw_user: str | None) -> InitDataUser:
             ErrorCode.INIT_DATA_MALFORMED, "initData user is not valid JSON"
         ) from e
     if not isinstance(data, dict):
-        raise unauthorized(
-            ErrorCode.INIT_DATA_MALFORMED, "initData user is not an object"
-        )
+        raise unauthorized(ErrorCode.INIT_DATA_MALFORMED, "initData user is not an object")
 
     user_id = data.get("id")
     first_name = data.get("first_name")

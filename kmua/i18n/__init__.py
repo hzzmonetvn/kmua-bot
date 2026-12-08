@@ -9,7 +9,7 @@ class I18n:
     def __init__(
         self,
         locales_dir: Path = Path(__file__).parent / "locales",
-        default_locale: str = "zh-CN",
+        default_locale: str = "vi-VN",
     ):
         self.locales_dir = locales_dir
         self.default_locale = default_locale
@@ -20,7 +20,7 @@ class I18n:
 
     def load_translations(self):
         if not self.locales_dir.exists():
-            raise FileNotFoundError(f"翻译目录 '{self.locales_dir}' 不存在")
+            raise FileNotFoundError(f"Translation directory '{self.locales_dir}' does not exist")
 
         for locale_dir in self.locales_dir.iterdir():
             if locale_dir.is_dir():
@@ -43,7 +43,7 @@ class I18n:
                             self.translations[locale_name], content
                         )
             except Exception as e:
-                print(f"加载文件 {yaml_file} 时出错: {e}")
+                print(f"Error loading file {yaml_file}: {e}")
 
     def _merge_translations(self, target: dict[str, Any], source: dict[str, Any]):
         for key, value in source.items():
@@ -69,16 +69,37 @@ class I18n:
         except (KeyError, TypeError):
             return None
 
+    def _fallback_text(self, key: str) -> str:
+        if key.startswith("bot.msg."):
+            return "Đang xử lý..."
+        if key.startswith("bot.button.") or key.startswith("bot.cmd."):
+            return key.rsplit(".", 1)[-1].replace("_", " ").title()
+        return key
+
+    def _lookup_translation(self, key: str, locale: str) -> str | list[str] | None:
+        translation = self._get_nested_value(self.translations[locale], key)
+        if translation is not None:
+            return translation
+        for fallback_locale in (self.default_locale, "en", "zh-CN"):
+            if fallback_locale == locale or fallback_locale not in self.translations:
+                continue
+            translation = self._get_nested_value(
+                self.translations[fallback_locale], key
+            )
+            if translation is not None:
+                return translation
+        return None
+
     def t(self, key: str, locale: str = "") -> str:
         """
-        翻译指定的键
+        Translate a key.
 
         Args:
-            key: 翻译键, 使用点分隔的字符串表示嵌套
-            locale: 目标语言
+            key: Translation key using dot notation for nested values.
+            locale: Target locale.
 
         Returns:
-            翻译后的字符串，如果找不到则返回原键
+            Translated string, or a fallback value if the key is missing.
         """
         if locale is None:
             locale = self.default_locale
@@ -89,15 +110,9 @@ class I18n:
             else:
                 return key
 
-        translation = self._get_nested_value(self.translations[locale], key)
+        translation = self._lookup_translation(key, locale)
 
-        if translation is None and locale != self.default_locale:
-            if self.default_locale in self.translations:
-                translation = self._get_nested_value(
-                    self.translations[self.default_locale], key
-                )
-
-        return translation if translation is not None else key  # type:ignore
+        return translation if translation is not None else self._fallback_text(key)  # type:ignore
 
     def trl(self, key: str, locale: str = "") -> str:
         """
@@ -112,19 +127,11 @@ class I18n:
             else:
                 return key
 
-        translation = self._get_nested_value(self.translations[locale], key)
+        translation = self._lookup_translation(key, locale)
 
         if isinstance(translation, list):
             return choice(translation)
-        elif translation is None and locale != self.default_locale:
-            if self.default_locale in self.translations:
-                translation = self._get_nested_value(
-                    self.translations[self.default_locale], key
-                )
-                if isinstance(translation, list):
-                    return choice(translation)
-
-        return translation if translation is not None else key
+        return translation if translation is not None else self._fallback_text(key)
 
     def get_raw(self, key: str, locale: str = "") -> Any:
         """获取任意类型的翻译值(dict/list), 解析规则同 t()。"""
@@ -150,7 +157,7 @@ class I18n:
         if locale in self.available_locales:
             self.default_locale = locale
         else:
-            print(f"语言 '{locale}' 不可用")
+            print(f"Locale '{locale}' is not available")
 
     def reload(self):
         self.translations.clear()

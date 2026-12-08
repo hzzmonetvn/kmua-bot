@@ -18,12 +18,10 @@ class ProviderConfig(pydantic.BaseModel):
     """
     api_type: str = "openai"
     """Underlying API family used for embedding requests (and URL routing).
-
     Supported values:
     - "openai": OpenAI-compatible API (default; embed via ``/embeddings``)
     - "ollama": Ollama native API (embeddings via ``/api/embed``; chat via
       the OpenAI-compatible ``/v1/chat/completions`` endpoint).
-
     For "ollama", ``url`` should be the Ollama server root (e.g.
     ``http://localhost:11434``); a trailing ``/v1`` is stripped and re-added
     where the OpenAI-compatible path is required. No API key is required
@@ -31,16 +29,12 @@ class ProviderConfig(pydantic.BaseModel):
     """
     proxy: str | None = None
     """Optional HTTP proxy for requests to this provider.
-
     Accepts any httpx proxy URL: ``http://``, ``https://`` or ``socks5://``.
     Example: ``http://127.0.0.1:7890`` or ``socks5://user:pass@127.0.0.1:1080``.
     When unset, :attr:`_AppConfig.agent_proxy` is used as a fallback.
     """
-
-
 class SearchProviderConfig(pydantic.BaseModel):
     """Endpoint settings for one web search backend."""
-
     key: str = ""
     url: str | None = None
     """Optional base URL override (mirror or self-hosted endpoint)."""
@@ -48,15 +42,11 @@ class SearchProviderConfig(pydantic.BaseModel):
     """Optional proxy; falls back to ``agent_proxy`` when unset."""
     include_answer: bool = True
     """Ask for a query-level synthesized answer. Used by Tavily."""
-
-
 class SearchConfig(pydantic.BaseModel):
     """Priority-ordered web search backends.
-
     ``providers`` is a fallback order: each backend is tried until one returns
     results. A backend listed without its API key is skipped.
     """
-
     providers: list[str] = ["duckduckgo"]
     # Whether an empty result set should fall through to the next backend.
     fallback_on_empty: bool = True
@@ -69,27 +59,35 @@ class SearchConfig(pydantic.BaseModel):
     duckduckgo: SearchProviderConfig = pydantic.Field(
         default_factory=SearchProviderConfig
     )
+    keep_spec_as_model: bool = False
+    """Send the whole "provider/model" spec as the model id instead of only the
+    part after the first slash. Required by gateways that route on the full
+    prefixed id, e.g. 9router's "cx/codex-auto-review"."""
 
 
 class _AppConfig(pydantic.BaseModel):
     # base config
     token: str
     owners: list[int]
-    db_url: str = "sqlite+aiosqlite:///./data/kmua.db"
+    db_url: str = "sqlite+aiosqlite:///./data/waku.db"
     # APScheduler job store database URL (sync)
     # If not set, uses db_url with async driver replaced by sync driver
     # Allows separating job storage from main database
     jobstore_db_url: str | None = None
+    timezone: str = "Asia/Ho_Chi_Minh"
     pg_pgroonga: bool = False
-    session_name: str = "kmua"
+    session_name: str = "waku"
     api_id: int = 1025907
     api_hash: str = "452b0359b988148995f22ff0f4229750"
     use_ipv6: bool = False
     log_retention_days: int = 30
     log_level: str = "INFO"
-    lang: str = "zh-CN"
+    lang: str = "vi-VN"
     fans_channel: str | int | None = None  # username or chat_id
-    nickname: str = "kmua"
+    nickname: str = "waku"
+    bot_keywords: list[str] = []
+    # Allow connected Telegram Business accounts to use the configured chat model.
+    business_chat_enabled: bool = False
 
     # health check server for container monitoring
     #
@@ -168,6 +166,37 @@ class _AppConfig(pydantic.BaseModel):
     # Timeouts surface as TimeoutError (an OSError subclass), which triggers
     # kurigram's own recovery (ping failure -> session restart).
     session_crypto_timeout: float = 15.0
+
+    # Telegram Mini App management panel. The webapp server also serves /health and /ready.
+    webapp: bool = False
+    webapp_host: str = "0.0.0.0"
+    webapp_port: int = 8180
+    webapp_url: str = ""
+    webapp_short_name: str = "panel"
+    webapp_menu_button: bool = True
+    webapp_jwt_secret: str = ""
+    webapp_jwt_ttl: int = 21600
+    webapp_initdata_ttl: int = 300
+    webapp_allow_origins: list[str] = []
+    webapp_trusted_proxies: list[str] = ["127.0.0.1", "::1"]
+    webapp_static_dir: str = ""
+    webapp_admin_edit_user: bool = True
+
+    # Discord bot deployment settings. Runtime tuning lives in waku.discordbot.
+    discord_enabled: bool = False
+    discord_token: str = ""
+    discord_keywords: list[str] | None = None
+    discord_channel_allowlist: list[int] = []
+    discord_admin_users: list[int] = []
+
+    # Zalo bot deployment settings. Runtime tuning lives in waku.zalobot.
+    zalo_enabled: bool = False
+    zalo_imei: str = ""
+    zalo_cookie: str = ""
+    zalo_user_agent: str | None = None
+    zalo_keywords: list[str] | None = None
+    zalo_group_allowlist: list[str] = []
+    zalo_admin_users: list[str] = []
 
     # external services
     redis: bool = False
@@ -252,9 +281,12 @@ class _AppConfig(pydantic.BaseModel):
     # Model specs use the format "provider/model_name" or just "model_name"
     # (bare name uses the "default" provider).
     agent_model: str | None = "default/gpt-4.1"
-    agent_model_multimodal: str | None = None  # falls back to agent_model if unset
-    agent_model_small: str | None = None  # falls back to agent_model if unset
+    # Optional image/sticker-reading model. If unset, image/sticker tasks use agent_model.
+    agent_model_multimodal: str | None = None
+    # Optional helper models. Leave unset to use agent_model and keep TOML simple.
+    agent_model_small: str | None = None
     agent_struct_model: str | None = None
+
     # Per-model pydantic-ai ModelSettings overrides: temperature, top_p,
     # max_tokens, thinking (minimal/low/medium/high/xhigh), openai_reasoning_effort,
     # extra_body for provider-native params, ... Empty dict = model defaults.
@@ -337,10 +369,60 @@ class _AppConfig(pydantic.BaseModel):
         "包含的所有关键信息, 供另一个无法查看媒体的模型理解。只输出转述"
         "内容本身, 不要额外寒暄或解释。"
     )
+
+    agent_messages_threshold: int = 20
+
+    agent_messages_threshold: int = 20
+    # Layered compression: number of recent messages to keep fully intact
+    agent_compression_recent_keep: int = 6
+    # Whether to compress tool return content (truncates long outputs)
+    agent_compression_compress_tool_returns: bool = True
+    # Max length for compressed tool return content
+    agent_compression_tool_return_max_length: int = 200
+    agent_omniroute_api_url: str = "https://api.hzzmonet.io.vn"
+    agent_omniroute_token: str = ""
+    # 9router gateway (OpenAI-compatible). Replaces the OmniRoute admin API.
+    agent_9router_api_url: str = "http://localhost:20128"
+    agent_9router_token: str = ""
+    # Dedicated GitHub account for the bot. A fine-grained token limited to the
+    # bot's own repos keeps this separate from the operator's personal account.
+    agent_github_token: str = ""
+    agent_github_user: str = ""
+    agent_github_api_url: str = "https://api.github.com"
+    # Remote sandbox used by the owner-only exec and file-reading tools.
+    # Defaults target hypervm.sh: any SSH key works, the login user is "new",
+    # and every connection boots a fresh disposable VM.
+    # Primary sandbox: hypervm.sh boots a fresh disposable VM per connection.
+    # Its VMs are killed after 10 minutes, measured, so they cannot be kept alive.
+    agent_sandbox_host: str = "hypervm.sh"
+    agent_sandbox_port: int = 22
+    agent_sandbox_user: str = "new"
+    agent_sandbox_password: str = ""
+    agent_sandbox_key_path: str = ""
+    # Instabox uses this secret as the SSH username, not a password.
+    agent_sandbox_instabox_token: str = ""
+    agent_sandbox_host_key_fingerprint: str = ""
+    agent_sandbox_timeout: int = 120
+    agent_sandbox_output_max_chars: int = 12000
+
+    # Fallback sandbox: a real machine with a persistent shell, so state survives
+    # between calls. Used when the primary refuses or is unreachable, and it is
+    # the only backend where "keep the shell alive" means anything.
+    agent_sandbox_fallback_host: str = ""
+    agent_sandbox_fallback_port: int = 22
+    agent_sandbox_fallback_user: str = "root"
+    agent_sandbox_fallback_password: str = ""
+    agent_sandbox_fallback_key_path: str = ""
+    # Idle minutes before a fallback shell is closed. Counted from last use.
+    agent_sandbox_idle_minutes: int = 60
+    agent_upload_dir: Path = Path("data/agent-exports")
+
     agent_multimodal_inputs: list[str] = [
         "photo",
-        # "video",
-        # "application/pdf",
+        "video",
+        "audio",
+        "animation",
+        "document",
     ]
     # Max multimodal items (images/video/binary) across user_prompt + history sent to model.
     # Oldest history items are stripped first when the total exceeds this limit.
@@ -353,6 +435,7 @@ class _AppConfig(pydantic.BaseModel):
     # results. Built-in names: "tavily", "brave", "deepseek", "duckduckgo".
     # Per-backend key/url/proxy live under [agent_search.<name>].
     agent_search: SearchConfig = pydantic.Field(default_factory=SearchConfig)
+    agent_mcp_servers: dict[str, dict[str, Any]] = {}
     # crawl4ai API server for JS-rendered pages (e.g. docker run crawl4ai)
     # if not set, js=True requests will return an error
     agent_crawl_api_url: str | None = None
@@ -362,6 +445,12 @@ class _AppConfig(pydantic.BaseModel):
     # and resets every request.
     agent_crawl_api_token: str | None = None
     agent_crawl_api_timeout: int = 60
+    # Deadline for a complete turn, including tools. On Telegram, 0 disables
+    # it for all users (including Telegram Business).
+    agent_request_limit: int = 0
+    agent_tool_calls_limit: int = 0
+    agent_total_tokens_limit: int = 0
+    agent_user_cooldown_seconds: int = 3
     agent_model_timeout: int = 120  # Main model timeout (0 = no timeout)
     agent_small_model_timeout: int = 10  # Small model timeout for quick tasks
     agent_download_timeout: int = 30  # Download media timeout (0 = no timeout)
@@ -385,10 +474,12 @@ class _AppConfig(pydantic.BaseModel):
     agent_sticker_db_path: str = "data/sticker_vec.db"
     agent_sticker_ttl: int = 86400 * 7
     agent_sticker_min_keep_count: int = 100  # 少于此数量时不逐出过期贴纸
-    # Embedding model spec: "provider/model". Falls back to agent_model provider.
-    agent_sticker_embed_model: str = "default/text-embedding-3-small"
+    # Embedding model spec: "provider/model". Prefer a real embeddings model here.
+    # If unset, sticker memory uses agent_model to generate chat-based vectors.
+    # If agent_model cannot produce valid vectors, sticker search is disabled.
+    agent_sticker_embed_model: str | None = None
     agent_sticker_embed_dimensions: int = 1024
-    # Description model spec. Falls back to agent_model when unset.
+    # Description model spec. Falls back to agent_model_multimodal, then agent_model when unset.
     agent_sticker_description_model: str | None = None
     agent_sticker_description_prompt: str = (
         "Describe what emotion, mood, or meaning this sticker conveys in 1-2 sentences. "
@@ -639,28 +730,22 @@ _settings = Dynaconf(
     settings_files=_resolve_settings_files(),
     environments=False,
 )
-
 _LEGACY_HEALTH_ALIASES = {
     "webapp_host": "health_check_host",
     "webapp_port": "health_check_port",
 }
 """Deprecated `health_check_*` keys mapped to the `webapp_*` keys replacing them."""
-
 _legacy_health_keys_used: list[str] = []
-
-
 def _apply_legacy_health_aliases(
     config: _AppConfig, settings_obj: Any = None
 ) -> list[str]:
     """Let deprecated `health_check_*` settings feed the new `webapp_*` fields.
-
     A deprecated key only wins when the user has not set the replacement key, so
     an explicit `webapp_port` always takes precedence. Returns the deprecated
     keys that were actually applied, so the caller can warn about them once.
     """
     if settings_obj is None:
         settings_obj = _settings
-
     applied: list[str] = []
     for new_field, legacy_field in _LEGACY_HEALTH_ALIASES.items():
         if settings_obj.exists(new_field):
@@ -670,8 +755,11 @@ def _apply_legacy_health_aliases(
         setattr(config, new_field, getattr(config, legacy_field))
         applied.append(legacy_field)
     return applied
-
-
+    envvar_prefix="WAKU",
+    settings_files=[
+        "settings.toml",
+        "settings.dev.toml",
+    ],
 app_config = _get_typed_config(_AppConfig)
 _legacy_health_keys_used = _apply_legacy_health_aliases(app_config)
 
@@ -722,6 +810,7 @@ def reload_config() -> tuple[bool, str, list[str]]:
         # Validate critical fields haven't changed
         critical_fields = [
             "token",
+            "discord_token",
             "db_url",
             "api_id",
             "api_hash",

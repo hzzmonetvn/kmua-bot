@@ -16,7 +16,7 @@ from starlette.types import Scope
 from kmua.config import app_config
 from kmua.logger import logger
 
-_DEFAULT_DIST = Path(__file__).resolve().parent / "dist"
+_DEFAULT_DIST = Path(__file__).resolve().parents[2] / "webapp" / "dist"
 
 # Telegram renders Mini Apps inside an iframe on the web clients, so framing must
 # stay allowed - but only from Telegram's own origins.

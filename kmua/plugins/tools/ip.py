@@ -1,5 +1,6 @@
 import contextlib
 import ipaddress
+import contextlib
 from urllib.parse import urlparse
 
 import httpx
@@ -12,6 +13,7 @@ from pyrogram.types import Message
 from kmua import common, database, i18n
 from kmua.common.utils import GROUP_CHAT_TYPES, is_explicit_reply
 from kmua.logger import logger
+from kmua.common.utils import is_explicit_reply
 
 
 @Client.on_message(filters.command("ip"), group=0)

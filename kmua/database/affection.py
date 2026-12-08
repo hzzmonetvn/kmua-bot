@@ -1,4 +1,4 @@
-import sqlalchemy
+﻿import sqlalchemy
 from sqlalchemy import BigInteger, CheckConstraint, Integer, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column

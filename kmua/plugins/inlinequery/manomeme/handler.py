@@ -1,4 +1,4 @@
-import uuid
+﻿import uuid
 
 from pyrogram import types
 from pyrogram.client import Client
@@ -51,13 +51,13 @@ async def handle_manomeme(
             await query.answer(
                 results=[
                     types.InlineQueryResultArticle(
-                        title=f"安安说 [{face}]",
-                        description="将在发送后生成",
+                        title=f"An An nói [{face}]",
+                        description="Ảnh sẽ được tạo sau khi gửi",
                         id=f"ms_{dataid}",
                         input_message_content=types.InputTextMessageContent(
-                            message_text="安安正在写字...",
+                            message_text="An An đang viết...",
                         ),
-                        thumb_url="https://kmua.unv.app/assets/manosaba/anan_example.webp",
+                        thumb_url="https://waku.unv.app/assets/manosaba/anan_example.webp",
                         reply_markup=utils.markup_anan_tips,
                     )
                 ]
@@ -106,24 +106,24 @@ async def handle_manomeme(
             dataid = uuid.uuid4().hex
             await memttlcache.set(f"manomeme_inline:{dataid}", data, 300)
             is_hiro = character == manodrawer.Character.HIRO
-            title_char = "艾玛" if not is_hiro else "希罗"
+            title_char = "Emma" if not is_hiro else "Hiro"
             await query.answer(
                 results=[
                     types.InlineQueryResultArticle(
                         title=f"{title_char} [{'|'.join([opt.statement.display for opt in options])}]",
-                        description="将在发送后生成",
+                        description="Ảnh sẽ được tạo sau khi gửi",
                         id=f"ms_{dataid}",
                         input_message_content=types.InputTextMessageContent(
-                            message_text=f"{title_char} 正在穷举..."
+                            message_text=f"{title_char} đang liệt kê..."
                             if not is_hiro
-                            else f"{title_char} 正在思考...",
+                            else f"{title_char} đang suy nghĩ...",
                         ),
                         reply_markup=(
                             utils.markup_trial_ema_tips
                             if not is_hiro
                             else utils.markup_trial_hiro_tips
                         ),
-                        thumb_url=f"https://kmua.unv.app/assets/manosaba/{'emadog' if not is_hiro else 'hirocat'}.webp",
+                        thumb_url=f"https://waku.unv.app/assets/manosaba/{'emadog' if not is_hiro else 'hirocat'}.webp",
                     )
                 ]
             )

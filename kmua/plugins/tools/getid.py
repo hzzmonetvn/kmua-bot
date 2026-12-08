@@ -1,5 +1,6 @@
 import pyrogram
 from pyrogram.client import Client
+import pyrogram
 
 from kmua import common
 from kmua.common.utils import is_explicit_reply

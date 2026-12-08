@@ -3,6 +3,9 @@ bot:
     private_start: |
       Nya~
       You can use /lang to change the language of the bot.
+    dm_ai_disabled: "DM chat is currently disabled by default. Open /start and turn on Chat DM if you want the bot to reply here."
+    dm_ai_toggle_enabled: "DM chat enabled."
+    dm_ai_toggle_disabled: "DM chat disabled."
     group_start: |
       Hi~
       You can use /lang to change the language of the bot in this group.
@@ -16,7 +19,7 @@ bot:
     refresh_failed: 刷新失败, 请稍后再试
     refresh_success: 刷新成功
     refreshing_avatar: 正在刷新你的头像...
-    cleanning: kmua 正在打扫房间...
+    cleanning: waku 正在打扫房间...
     sync_members_cd: 不要频繁使用哦, 请稍后再试
     sync_members_done: 同步完成! 清理了 {count} 个人呢
     sync_members_error: 失败了喵, 请尝试赋予 bot 管理员权限后再试.
@@ -69,7 +72,7 @@ bot:
       /t - 获取头衔|互赠头衔
       /td - 删除你的头衔
       /sett - 更改 /t 命令所赋予的权限
-      /setu - 来点色图 (/ω＼*)
+      /seg - 来点色图 (/ω＼*)
       /greet - 设置群组欢迎语
       /id - 获取聊天ID
       /ip - 查询IP/域名信息
@@ -143,6 +146,7 @@ bot:
       forgot: 刚刚发生了什么, 好像忘记了呢...
       summary_prompt: 总结对话内容
       errors:
+        timeout: 请求处理时间过长（{seconds} 秒），已停止。请重试或将请求拆分成较小的部分。
         model_http_400: 太涩了, 不行! (400)
         model_http: 失败了喵, 请稍后再试 (HTTP {code})
         too_fast: 太快了! 不行!

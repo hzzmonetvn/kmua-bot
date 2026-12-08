@@ -57,7 +57,6 @@ _PUBLIC_FIELDS: dict[str, tuple[str, ...]] = {
         "session_health_threshold",
         "session_health_cooldown",
         "session_health_stale",
-        "session_health_restart_timeout",
     ),
     "agent": (
         "agent",
@@ -65,17 +64,11 @@ _PUBLIC_FIELDS: dict[str, tuple[str, ...]] = {
         "agent_model_multimodal",
         "agent_model_small",
         "agent_struct_model",
+        "agent_messages_threshold",
         "agent_context_window_tokens",
         "agent_context_compress_ratio",
-        "agent_compaction_keep_messages",
-        "agent_compaction_clear_tool_results",
-        "agent_compaction_keep_pairs",
-        "agent_compaction_summarize",
-        "agent_compaction_summary_instruction",
-        "agent_clamp_max_part_ratio",
         "agent_multimodal",
         "agent_streaming",
-        "agent_rich_output",
         "agent_multimodal_inputs",
         "agent_multimodal_max_items",
         "agent_extra_tools",
@@ -87,42 +80,10 @@ _PUBLIC_FIELDS: dict[str, tuple[str, ...]] = {
         "agent_group_memory",
         "agent_cross_group_memory",
         "agent_follow_up",
-        "agent_followup_jev_model",
-        "agent_followup_jev_threshold",
         "agent_sticker_memory",
-        "agent_sticker_memory_sample_rate",
-        "agent_sticker_warmup_count",
         "agent_code_awareness",
-        "agent_workspace_enabled",
-        "agent_workspace_retention_days",
-        "agent_shell_enabled",
-        "agent_shell_timeout",
-        "agent_shell_concurrency",
-        "agent_shell_allowed_chats",
-        "agent_shell_network_ports",
-        "agent_shell_venv_access",
-        "agent_shell_path",
-        "agent_shell_read_only_exec_paths",
-        "agent_shell_read_only_paths",
-        "agent_shell_read_write_paths",
-        "agent_shell_cpu_seconds",
-        "agent_shell_memory_mb",
-        "agent_shell_max_processes",
-        "agent_shell_max_file_size_mb",
-        "agent_shell_max_open_files",
-        "agent_shell_output_max_chars",
-        "agent_shell_max_stage_files",
-        "agent_shell_env_sanitize_markers",
-        "agent_shell_shared_state_enabled",
-        "agent_shell_shared_state_path",
-        "agent_landrun_path",
         "agent_periodic_sticker_interval",
         "agent_periodic_reaction_interval",
-        "agent_quota_free_daily_tokens",
-        "agent_quota_chat_free_daily_tokens",
-        "agent_trace_enabled",
-        "agent_trace_retention_days",
-        "agent_trace_max_field_chars",
     ),
     "services": (
         "redis",
@@ -169,8 +130,24 @@ _SECRET_FIELDS: tuple[str, ...] = (
     "aniobjcut_api_key",
     "infographic_api_key",
     "agent_crawl_api_token",
-    "agent_proxy",
 )
+
+
+def _is_secret_field(field: str) -> bool:
+    lowered = field.lower()
+    return any(marker in lowered for marker in ("token", "secret", "password", "api_key", "api_hash", "db_url", "dsn"))
+
+
+def _iter_extra_public_fields() -> dict[str, Any]:
+    known = {field for fields in _PUBLIC_FIELDS.values() for field in fields} | set(_SECRET_FIELDS)
+    extra: dict[str, Any] = {}
+    for field, value in vars(app_config).items():
+        if field.startswith("_") or field in known or field == "agent_providers":
+            continue
+        if _is_secret_field(field):
+            continue
+        extra[field] = _plain(value)
+    return dict(sorted(extra.items()))
 
 
 def _plain(value: Any) -> Any:
@@ -203,9 +180,17 @@ def config_snapshot() -> dict[str, Any]:
             if hasattr(app_config, field)
         }
 
+    extra = _iter_extra_public_fields()
+    if extra:
+        groups["other"] = extra
+
+    secret_names = set(_SECRET_FIELDS)
+    for field in vars(app_config):
+        if _is_secret_field(field):
+            secret_names.add(field)
     secrets = {
         field: _secret_state(getattr(app_config, field, None))
-        for field in _SECRET_FIELDS
+        for field in sorted(secret_names)
     }
 
     # Providers: names and endpoints are useful for debugging, keys never are.
@@ -214,7 +199,6 @@ def config_snapshot() -> dict[str, Any]:
             "url": provider.url,
             "type": provider.type,
             "key": _secret_state(provider.key),
-            "proxy": _secret_state(getattr(provider, "proxy", None)),
         }
         for name, provider in app_config.agent_providers.items()
     }

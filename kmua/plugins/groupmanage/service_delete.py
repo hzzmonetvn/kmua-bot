@@ -1,5 +1,6 @@
 import pyrogram
 from pyrogram.client import Client
+import pyrogram
 
 from kmua import database
 from kmua.logger import logger

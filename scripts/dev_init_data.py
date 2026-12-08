@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+#!/usr/bin/env python
 """Generate a signed initData string for local frontend development.
 
 Telegram normally hands a Mini App its launch parameters, signed with the bot

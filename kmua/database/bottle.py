@@ -1,4 +1,4 @@
-import sqlalchemy
+﻿import sqlalchemy
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kmua.config import app_config

@@ -1,6 +1,6 @@
 """In-process rate limiting.
 
-A fixed-capacity sliding window per key, held in memory. kmua runs as a single
+A fixed-capacity sliding window per key, held in memory. waku runs as a single
 process, so there is nothing to coordinate across replicas; if that ever changes
 this is the one module to swap for a Redis-backed counter.
 
@@ -47,9 +47,7 @@ class SlidingWindowLimiter:
 
     def _evict_stale(self, now: float) -> None:
         cutoff = now - self.window
-        stale = [
-            key for key, hits in self._hits.items() if not hits or hits[-1] <= cutoff
-        ]
+        stale = [key for key, hits in self._hits.items() if not hits or hits[-1] <= cutoff]
         for key in stale:
             del self._hits[key]
         if len(self._hits) >= self._max_keys:

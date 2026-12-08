@@ -1,4 +1,4 @@
-from typing import Any
+﻿from typing import Any
 
 from aiocache import SimpleMemoryCache
 
@@ -34,7 +34,7 @@ class _MemTTLCache:
 
             self.cache = RedisCache(
                 serializer=PickleSerializer(),
-                namespace="kmua",
+                namespace="waku",
                 endpoint=app_config.redis_endpoint,
                 port=app_config.redis_port,
                 db=app_config.redis_db,

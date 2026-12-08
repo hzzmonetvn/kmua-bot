@@ -1,15 +1,46 @@
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+.env
+.env.*
+
+# Logs and runtime data
+
 __pycache__
 *venv*
 *.log
-tmp/
 logs/
-.idea
-.vscode
-settings.dev*
+tmp/
 data/**
-.secret*
+pgdata/
 pgload/
 .agentfs
+
+# Local configuration and secrets
+settings.toml
+settings.dev*
+.secret*
+
+# IDE
+.idea/
+.vscode/
+
+# Frontend / Node
+node_modules/
+webapp/node_modules/
+webapp/dist/
+.node/
+
+# Test/runtime scratch artifacts
+test.*
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
 # Root-level scratch files (test.py, test2.py, test.json, test_powermem.json).
 # Scoped to the repo root with a leading slash: a bare *test* pattern also matches
@@ -19,8 +50,6 @@ pgload/
 /test*.db
 
 # Mini App panel: frontend deps, caches and build output
-webapp/node_modules/
-webapp/dist/
 webapp/.vite/
 webapp/*.tsbuildinfo
 kmua/webapp/dist/

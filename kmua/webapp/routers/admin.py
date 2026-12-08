@@ -8,20 +8,17 @@ a coin balance gets the name change applied and the coins reported as skipped.
 
 from __future__ import annotations
 
-import asyncio
-
 from fastapi import APIRouter, Path, Query, Request
 
 from kmua import database
 from kmua.bot.client import client
-from kmua.common import jobqueue
+from kmua.common import jobqueue, ops
 from kmua.config import app_config, reload_config
-from kmua.database.models import ChatPolicy, UserData
+from kmua.database.models import UserData
 from kmua.logger import logger
 from kmua.webapp import audit
 from kmua.webapp.deps import RequireAdmin, RequireOwner, client_key
 from kmua.webapp.errors import ApiError, ErrorCode, forbidden, not_found
-from kmua.webapp.metrics import runtime_metrics
 from kmua.webapp.ratelimit import write_limiter
 from kmua.webapp.sanitize import config_snapshot
 from kmua.webapp.schemas import (
@@ -29,14 +26,8 @@ from kmua.webapp.schemas import (
     AdminUserDetailOut,
     AdminUserPatch,
     AdminUserPatchOut,
-    AgentUsageOut,
     ChatBriefOut,
     ChatDetailOut,
-    ChatPolicyDetailOut,
-    ChatPolicyFlagsOut,
-    ChatPolicyIn,
-    ChatPolicyListOut,
-    ChatPolicyOut,
     ConfigReloadOut,
     ConfigSnapshotOut,
     FieldChangeOut,
@@ -55,15 +46,12 @@ from kmua.webapp.serializers import (
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 # Fields whose blast radius goes beyond one user's own record.
-_OWNER_ONLY_FIELDS = frozenset(
-    {"coins", "affection", "is_bot_global_admin", "agent_credits"}
-)
+_OWNER_ONLY_FIELDS = frozenset({"coins", "affection", "is_bot_global_admin"})
 
 
 @router.get("/stats", response_model=StatsOut)
 async def read_stats(user: RequireAdmin) -> StatsOut:
-    stats = await database.get_panel_stats()
-    snapshot = runtime_metrics.snapshot()
+    stats = await ops.collect_stats()
     return StatsOut(
         users=stats["users"],  # type: ignore[arg-type]
         chats=stats["chats"],  # type: ignore[arg-type]
@@ -71,23 +59,6 @@ async def read_stats(user: RequireAdmin) -> StatsOut:
         associations=stats["associations"],  # type: ignore[arg-type]
         bottles=stats["bottles"],  # type: ignore[arg-type]
         affection=stats["affection"],  # type: ignore[arg-type]
-        runtime={
-            "uptime_seconds": snapshot.uptime_seconds,
-            "max_rss_bytes": snapshot.max_rss_bytes,
-            "threads": snapshot.threads,
-            "tasks": snapshot.tasks,
-            "loop_lag_ms": snapshot.loop_lag_ms,
-            "loop_lag_p95_ms": snapshot.loop_lag_p95_ms,
-            "loop_lag_max_ms": snapshot.loop_lag_max_ms,
-            "loop_stalls": snapshot.loop_stalls,
-            "telegram_updates": snapshot.telegram_updates,
-            "telegram_update_types": snapshot.telegram_update_types,
-            "group_activity": snapshot.group_activity,
-            "feature_calls": snapshot.feature_calls,
-            "api_requests": snapshot.api_requests,
-            "api_latency_ms": snapshot.api_latency_ms,
-        },
-        dashboard=stats["dashboard"],  # type: ignore[arg-type]
     )
 
 
@@ -126,12 +97,9 @@ async def list_chats(
     q: str = Query("", max_length=128, description="Search title, username or id"),
 ) -> PageOut[AdminChatOut]:
     result = await database.get_chats_page(page=page, size=size, query=q)
-    # One grouped count for the page instead of one query per row.
-    member_counts = await database.count_chat_members_many(
-        [chat.id for chat in result.items]
-    )
     items = [
-        admin_chat_out(chat, member_counts.get(chat.id, 0)) for chat in result.items
+        admin_chat_out(chat, await database.count_chat_members(chat.id))
+        for chat in result.items
     ]
     return PageOut[AdminChatOut](
         items=items, total=result.total, page=result.page, size=result.size
@@ -152,7 +120,6 @@ async def read_chat(user: RequireAdmin, chat_id: int) -> ChatDetailOut:
         config=chat_config_out(chat.chat_config),
         created_at=timestamp(chat.created_at),
         can_manage=True,
-        is_blocked=chat.is_blocked,
     )
 
 
@@ -173,7 +140,7 @@ async def leave_chat(
 
     left = True
     try:
-        await asyncio.wait_for(client.leave_chat(chat_id), timeout=15)
+        await client.leave_chat(chat_id)
     except Exception as e:
         # Already removed on Telegram's side: still worth clearing local rows.
         left = False
@@ -188,93 +155,6 @@ async def leave_chat(
         extra={"title": chat.title, "left": left, "purged": deleted},
     )
     return {"left": left, "purged": deleted}
-
-
-@router.post("/users/{user_id}/block")
-async def block_user(
-    request: Request, user: RequireOwner, user_id: int
-) -> dict[str, bool]:
-    """Block a user: the bot ignores all their updates everywhere."""
-    write_limiter.check(client_key(request, user.id))
-    target = await database.get_user_by_id(user_id)
-    if target is None:
-        raise not_found(ErrorCode.USER_NOT_FOUND, "User not found")
-    await database.set_user_blocked(user_id, True)
-    audit.record(
-        action="user.block",
-        actor_id=user.id,
-        actor_roles=user.roles,
-        target=user_id,
-    )
-    return {"blocked": True}
-
-
-@router.post("/users/{user_id}/unblock")
-async def unblock_user(
-    request: Request, user: RequireOwner, user_id: int
-) -> dict[str, bool]:
-    """Unblock a user: their updates are answered again."""
-    write_limiter.check(client_key(request, user.id))
-    target = await database.get_user_by_id(user_id)
-    if target is None:
-        raise not_found(ErrorCode.USER_NOT_FOUND, "User not found")
-    await database.set_user_blocked(user_id, False)
-    audit.record(
-        action="user.unblock",
-        actor_id=user.id,
-        actor_roles=user.roles,
-        target=user_id,
-    )
-    return {"blocked": False}
-
-
-@router.post("/chats/{chat_id}/block")
-async def block_chat(
-    request: Request, user: RequireOwner, chat_id: int
-) -> dict[str, bool]:
-    """Block a chat: leave it now and re-leave whenever it is added again.
-
-    Owner only. No local data is purged (use leave for that).
-    """
-    write_limiter.check(client_key(request, user.id))
-    chat = await database.get_chat_by_id(chat_id)
-    if chat is None:
-        raise not_found(ErrorCode.CHAT_NOT_FOUND, "Chat not found")
-    await database.set_chat_blocked(chat_id, True)
-    left = True
-    try:
-        await asyncio.wait_for(client.leave_chat(chat_id), timeout=15)
-    except Exception as e:
-        left = False
-        logger.warning(f"webapp: block_chat({chat_id}) leave failed: {e}")
-    audit.record(
-        action="chat.block",
-        actor_id=user.id,
-        actor_roles=user.roles,
-        target=chat_id,
-        extra={"title": chat.title, "left": left},
-    )
-    return {"blocked": True, "left": left}
-
-
-@router.post("/chats/{chat_id}/unblock")
-async def unblock_chat(
-    request: Request, user: RequireOwner, chat_id: int
-) -> dict[str, bool]:
-    """Unblock a chat: the bot may be added to it again."""
-    write_limiter.check(client_key(request, user.id))
-    chat = await database.get_chat_by_id(chat_id)
-    if chat is None:
-        raise not_found(ErrorCode.CHAT_NOT_FOUND, "Chat not found")
-    await database.set_chat_blocked(chat_id, False)
-    audit.record(
-        action="chat.unblock",
-        actor_id=user.id,
-        actor_roles=user.roles,
-        target=chat_id,
-        extra={"title": chat.title},
-    )
-    return {"blocked": False}
 
 
 @router.get("/users", response_model=PageOut[AdminUserDetailOut])
@@ -311,36 +191,6 @@ async def read_user(user: RequireAdmin, user_id: int) -> AdminUserDetailOut:
     return await _user_detail(target)
 
 
-async def _agent_usage_out(scope: str, scope_id: int, exempt: bool) -> AgentUsageOut:
-    """Serialize one quota account's snapshot for the panel.
-
-    The free limit is reported as None when it does not apply, so the UI can tell
-    "unlimited" apart from "0 left".
-    """
-    requests_today, free_used, input_tokens, output_tokens = await database.get_usage(
-        scope, scope_id, database.utc_day()
-    )
-    if scope == database.SCOPE_USER:
-        limit = app_config.agent_quota_free_daily_tokens
-        free_limit = None if limit <= 0 else limit
-    else:
-        # The allowance the chat is actually charged against, which is the policy's own
-        # number unless that is 0 and the deployment sets a default.
-        policy = await database.get_chat_policy(scope_id)
-        free_limit = database.agent_free_daily_tokens(policy)
-    return AgentUsageOut(
-        scope=scope,
-        scope_id=scope_id,
-        requests_today=requests_today,
-        free_used_tokens_today=free_used,
-        free_limit_tokens=free_limit,
-        credits=await database.get_credit(scope, scope_id),
-        input_tokens_today=input_tokens,
-        output_tokens_today=output_tokens,
-        exempt=exempt,
-    )
-
-
 async def _user_detail(target: UserData) -> AdminUserDetailOut:
     chats = await database.get_user_chats(target.id)
     return AdminUserDetailOut(
@@ -356,11 +206,6 @@ async def _user_detail(target: UserData) -> AdminUserDetailOut:
         ],
         quote_count=await database.get_user_quote_count(target.id),
         gift_count=await database.count_user_gifts(target.id),
-        agent_quota=await _agent_usage_out(
-            database.SCOPE_USER,
-            target.id,
-            target.is_bot_global_admin or target.id in app_config.owners,
-        ),
     )
 
 
@@ -481,17 +326,6 @@ async def _apply_user_field(
             await database.update_user_affection(target.id, int(value))  # type: ignore[arg-type]
             return audit.FieldChange(field=field, old=old, new=value)
 
-        case "agent_credits":
-            # 改前余额只能取 set_credit 事务内的读, 否则审计会记错或漏写。
-            previous = await database.set_credit(
-                database.SCOPE_USER,
-                target.id,
-                int(value),  # type: ignore[arg-type]
-            )
-            if previous == value:
-                return None
-            return audit.FieldChange(field=field, old=previous, new=value)
-
         case "waifu_mention":
             old_flag = await database.set_user_waifu_mention(target.id, bool(value))
             if old_flag == value:
@@ -531,164 +365,6 @@ async def _apply_user_field(
             return audit.FieldChange(field=field, old=True, new=False)
 
     return None
-
-
-def _chat_policy_out(row, live_title: str | None) -> ChatPolicyOut:
-    """Serialize one policy row; the live title wins over the stored copy.
-
-    The stored copy exists for chats the bot has not seen or has since been
-    purged, so it is a fallback rather than a cache to refresh.
-    """
-    return ChatPolicyOut(
-        chat_id=row.chat_id,
-        chat_title=live_title or row.chat_title,
-        policy=ChatPolicyFlagsOut(**row.chat_policy.to_dict()),
-        updated_by=row.updated_by,
-        note=row.note,
-        created_at=timestamp(row.created_at),
-    )
-
-
-@router.get("/chat-policies", response_model=ChatPolicyListOut)
-async def read_chat_policies(user: RequireAdmin) -> ChatPolicyListOut:
-    """Per-chat operator policy, plus the config flags that gate it."""
-    rows = await database.get_chat_policies()
-    return ChatPolicyListOut(
-        agent_whitelist_mode=app_config.agent_whitelist_mode,
-        rss_whitelist_mode=app_config.rss_whitelist_mode,
-        items=[_chat_policy_out(row, live_title) for row, live_title in rows],
-    )
-
-
-@router.get("/chat-policies/{chat_id}", response_model=ChatPolicyDetailOut)
-async def read_chat_policy(
-    user: RequireAdmin,
-    chat_id: int = Path(description="Chat whose policy is shown"),
-) -> ChatPolicyDetailOut:
-    """One chat's policy for the detail view, with the gating modes."""
-    found = await database.get_chat_policy_row(chat_id)
-    if found is None:
-        raise not_found(ErrorCode.NOT_FOUND, "Chat has no policy")
-    row, live_title = found
-    return ChatPolicyDetailOut(
-        agent_whitelist_mode=app_config.agent_whitelist_mode,
-        rss_whitelist_mode=app_config.rss_whitelist_mode,
-        item=_chat_policy_out(row, live_title),
-        agent_quota=await _agent_usage_out(
-            database.SCOPE_CHAT, chat_id, row.chat_policy.agent_quota_exempt
-        ),
-    )
-
-
-@router.put("/chat-policies/{chat_id}", response_model=ChatPolicyListOut)
-async def write_chat_policy(
-    request: Request,
-    user: RequireOwner,
-    payload: ChatPolicyIn,
-    chat_id: int = Path(description="Chat the policy applies to"),
-) -> ChatPolicyListOut:
-    """Set a chat's policy, creating the row if this is the first decision about it.
-
-    Owner only: granting the agent access to a group lets it read and reply there,
-    which is a wider grant than anything a global admin can make elsewhere.
-
-    The chat does not have to be known to the bot yet - an operator onboarding a group
-    can set its policy by id before the first message arrives.
-
-    PUT with absent flags meaning "leave alone", so adding a second flag later does not
-    require every client to send the full set.
-
-    `agent_credits` is a grant to this chat, not a flag: it sets the chat's credit
-    balance outright, so re-sending the same value is harmless.
-    """
-    write_limiter.check(client_key(request, user.id))
-
-    # 群额度账户只在群聊里存在(`Subject.accounts()` 仅在 in_group 时加上它), 正数 id 只能
-    # 是私聊, 给它配额度或发余额都是永远不会被消费的额度 —— 宁可当场拒绝。
-    if chat_id > 0 and (
-        payload.agent_quota_daily_tokens is not None
-        or payload.agent_quota_exempt is not None
-        or payload.agent_credits is not None
-    ):
-        raise ApiError(
-            ErrorCode.VALIDATION_FAILED,
-            "Quota fields apply to group chats only, not private chats",
-        )
-
-    current = await database.get_chat_policy(chat_id)
-    desired = ChatPolicy(
-        agent_allowed=(
-            current.agent_allowed
-            if payload.agent_allowed is None
-            else payload.agent_allowed
-        ),
-        rss_allowed=(
-            current.rss_allowed if payload.rss_allowed is None else payload.rss_allowed
-        ),
-        agent_quota_daily_tokens=(
-            current.agent_quota_daily_tokens
-            if payload.agent_quota_daily_tokens is None
-            else payload.agent_quota_daily_tokens
-        ),
-        agent_quota_exempt=(
-            current.agent_quota_exempt
-            if payload.agent_quota_exempt is None
-            else payload.agent_quota_exempt
-        ),
-    )
-
-    old, new = await database.set_chat_policy(
-        chat_id, desired, updated_by=user.id, note=payload.note
-    )
-
-    changes = [
-        audit.FieldChange(field=field, old=getattr(old, field), new=getattr(new, field))
-        for field in new.to_dict()
-        if getattr(old, field) != getattr(new, field)
-    ]
-
-    if payload.agent_credits is not None:
-        # set_credit 返回改动前的余额; 额度不在 policy 里, 所以必须自己补一条改动记录,
-        # 否则纯发放额度的请求会不留任何审计痕迹。
-        previous = await database.set_credit(
-            database.SCOPE_CHAT, chat_id, payload.agent_credits
-        )
-        if previous != payload.agent_credits:
-            changes.append(
-                audit.FieldChange(
-                    field="agent_credits", old=previous, new=payload.agent_credits
-                )
-            )
-
-    if changes:
-        audit.record(
-            action="chat.policy.update",
-            actor_id=user.id,
-            actor_roles=user.roles,
-            target=chat_id,
-            changes=changes,
-        )
-    return await read_chat_policies(user)
-
-
-@router.delete("/chat-policies/{chat_id}", response_model=ChatPolicyListOut)
-async def delete_chat_policy_entry(
-    request: Request, user: RequireOwner, chat_id: int
-) -> ChatPolicyListOut:
-    """Drop a chat's policy row, returning every flag to its default."""
-    write_limiter.check(client_key(request, user.id))
-
-    removed = await database.delete_chat_policy(chat_id)
-    if not removed:
-        raise not_found(ErrorCode.NOT_FOUND, "Chat has no policy")
-
-    audit.record(
-        action="chat.policy.delete",
-        actor_id=user.id,
-        actor_roles=user.roles,
-        target=chat_id,
-    )
-    return await read_chat_policies(user)
 
 
 @router.get("/jobs", response_model=list[JobOut])

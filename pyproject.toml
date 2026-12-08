@@ -15,7 +15,10 @@ dependencies = [
     "apscheduler>=3.11.0",
     "asyncpg>=0.30.0",
     "crawl4ai>=0.9.0",
+    "asyncssh>=2.24.1",
+    "crawl4ai>=0.8.6",
     "ddgs>=9.2.3",
+    "discord.py>=2.5.2",
     "dynaconf>=3.2.13",
     "emoji>=2.11",
     "fastapi>=0.121.0",
@@ -26,7 +29,10 @@ dependencies = [
     "httpx>=0.28.1",
     "idna>=3.0",
     "kurigram>=2.2.25",
+    "fastmcp>=2.14.0",
+    "kurigram>=2.2.24",
     "loguru>=0.7.3",
+    "munch>=4.0.0",
     "openai>=2.16.0",
     "orjson>=3.10.18",
     "pillow>=13.0.0",
@@ -37,7 +43,13 @@ dependencies = [
     "pydantic-ai>=2.53.0,<3",
     "pydantic-ai-harness>=0.16.0",
     "pyjwt>=2.15.0",
+    "pyasn1>=0.6.3",
+    "pycryptodome>=3.20.0",
+    "pydantic-ai>=1.7.0",
+    "pydantic-settings>=2.14.2",
+    "pyjwt>=2.12.0",
     "pyopenssl>=26.0.0",
+    "python-multipart>=0.0.31",
     "pyyaml>=6.0.2",
     "redis>=6.2.0",
     "sketchbook-py==0.2.1",
@@ -46,6 +58,7 @@ dependencies = [
     "telegramify-markdown>=1.2.0",
     "tgcrypto>=1.2.5",
     "ujson>=5.13.0",
+    "ujson>=5.12.0",
     "uvicorn[standard]>=0.40.0",
     "uvloop>=0.21.0",
     "wordcloud>=1.9.4",
@@ -55,6 +68,7 @@ dependencies = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 asyncio_mode = "auto"
 # aiosqlite and pyrogram log every statement at DEBUG; captured output at that
 # level buries the actual assertion in a failure report.

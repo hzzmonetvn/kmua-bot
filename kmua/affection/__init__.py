@@ -1,4 +1,4 @@
-import math
+﻿import math
 
 from kmua import common, database
 from kmua.logger import logger

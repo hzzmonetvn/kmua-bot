@@ -1,4 +1,4 @@
-import random
+﻿import random
 
 import pyrogram
 from pyrogram.client import Client

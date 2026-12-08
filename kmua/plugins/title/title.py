@@ -12,6 +12,21 @@ from kmua.logger import logger
 
 from . import utils
 
+_SAVE_AUTO_DELETE_SECONDS = 5
+
+
+async def _delete_message_later(
+    message: pyrogram.types.Message | None,
+    delay: int = _SAVE_AUTO_DELETE_SECONDS,
+) -> None:
+    if message is None:
+        return
+    await asyncio.sleep(delay)
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
 
 @PyrogramClient.on_message(
     pyrogram.filters.command("t") & pyrogram.filters.group, group=0
@@ -54,40 +69,20 @@ async def set_member_title(client: PyrogramClient, message: pyrogram.types.Messa
                 user=(await mention_html(user)),
             )
         )
-        # check if the bot is an admin with can_promote_members before trying to promote the user, otherwise fallback to set_chat_member_tag if the bot doesn't have the permission
-        me = await common.get_chat_member(client, chat.id, "me")
-        if (
-            me.status != pyrogram.enums.ChatMemberStatus.ADMINISTRATOR
-            or not me.privileges.can_promote_members
-        ):
+        # Check if the target user is an administrator or creator
+        target_member = await common.get_chat_member(client, chat.id, target.id)
+        is_admin = target_member.status in (
+            pyrogram.enums.ChatMemberStatus.ADMINISTRATOR,
+            pyrogram.enums.ChatMemberStatus.OWNER,
+        )
+        if is_admin:
+            await client.set_administrator_title(chat.id, target.id, custom_title)
+        else:
             await client.set_chat_member_tag(
                 chat.id,
                 target.id,
                 tag=custom_title,
             )
-            await message.reply_text(text, parse_mode=pyrogram.enums.ParseMode.HTML)
-            return
-        await client.promote_chat_member(
-            chat.id,
-            target.id,
-            privileges=pyrogram.types.ChatAdministratorRights(
-                can_manage_chat=True,
-                can_change_info=permissions.get("can_change_info", False),
-                can_delete_messages=permissions.get("can_delete_messages", False),
-                can_restrict_members=permissions.get("can_restrict_members", False),
-                can_invite_users=permissions.get("can_invite_users", False),
-                can_pin_messages=permissions.get("can_pin_messages", False),
-                can_post_stories=permissions.get("can_post_stories", False),
-                can_edit_stories=permissions.get("can_edit_stories", False),
-                can_delete_stories=permissions.get("can_delete_stories", False),
-                can_manage_video_chats=permissions.get("can_manage_video_chats", False),
-                can_promote_members=permissions.get("can_promote_members", False),
-                can_manage_topics=permissions.get("can_manage_topics", False),
-                can_manage_tags=permissions.get("can_manage_tags", False),
-            ),
-        )
-        await asyncio.sleep(0.5)
-        await client.set_administrator_title(chat.id, target.id, custom_title)
         await message.reply_text(text, parse_mode=pyrogram.enums.ParseMode.HTML)
     except pyrogram.errors.UserCreator:
         await message.reply_text(
@@ -133,7 +128,7 @@ async def set_title_permissions(
     if chat is None or chat.id is None or user is None:
         return
     chat_config = await database.get_chat_config(chat.id)
-    if not await common.can_user_manage_bot_in_chat(user, chat):
+    if not await common.can_user_manage_bot_in_chat(user, chat, "change_info"):
         await message.reply_text(
             i18n.t("bot.msg.no_permission_group", locale=chat_config.lang),
             parse_mode=pyrogram.enums.ParseMode.HTML,
@@ -149,7 +144,7 @@ async def set_title_permissions(
 
 
 @PyrogramClient.on_callback_query(
-    pyrogram.filters.regex(r"^set_title_permissions\s+\w+$"),
+    pyrogram.filters.regex(r"^set_title_permissions\s+(toggle\s+\w+|save)$"),
     group=0,
 )
 async def set_title_permissions_callback(
@@ -164,17 +159,32 @@ async def set_title_permissions_callback(
     if chat is None or chat.id is None or user is None:
         return
     chat_config = await database.get_chat_config(chat.id)
-    if not await common.can_user_manage_bot_in_chat(user, chat):
+    if not await common.can_user_manage_bot_in_chat(user, chat, "change_info"):
         await query.answer(
             i18n.t("bot.msg.no_permission_group", locale=chat_config.lang),
             show_alert=True,
             cache_time=60,
         )
         return
-    data = query.data
-    if data is None:
+    data = str(query.data).split()
+    if len(data) < 2:
         return
-    permission = data.split()[1]
+    action = data[1]
+    if action == "save":
+        await query.message.edit_text(
+            i18n.t("bot.msg.group_config_saved", locale=chat_config.lang),
+            reply_markup=None,
+        )
+        asyncio.create_task(_delete_message_later(query.message))
+        asyncio.create_task(_delete_message_later(query.message.reply_to_message))
+        return
+    if action != "toggle" or len(data) < 3:
+        await query.answer(
+            i18n.t("bot.msg.unknown_operation", locale=chat_config.lang),
+            show_alert=True,
+        )
+        return
+    permission = data[2]
     permissions = chat_config.title_permissions or {}
     if isinstance(permissions, str):
         permissions = json.loads(permissions)
@@ -203,32 +213,17 @@ async def delete_member_title(client: PyrogramClient, message: pyrogram.types.Me
         return
     try:
         me = await common.get_chat_member(client, chat.id, "me")
-        if (not me.status == pyrogram.enums.ChatMemberStatus.ADMINISTRATOR) or (
-            not me.privileges.can_promote_members
-        ):
-            if not me.privileges.can_manage_tags:
-                await message.reply_text(
-                    i18n.t("bot.msg.title.errors.admin_required", locale=lang),
-                    parse_mode=pyrogram.enums.ParseMode.HTML,
-                )
-                return
-            await client.set_chat_member_tag(
-                chat.id,
-                user.id,
-                tag=None,
-            )
+        if not me.privileges.can_manage_tags:
             await message.reply_text(
-                i18n.t("bot.msg.title.deleted", locale=lang),
+                i18n.t("bot.msg.title.errors.admin_required", locale=lang),
                 parse_mode=pyrogram.enums.ParseMode.HTML,
             )
             return
-        await client.promote_chat_member(
-            chat_id=chat.id,
-            user_id=user.id,
-            privileges=pyrogram.types.ChatAdministratorRights(can_manage_chat=False),
+        await client.set_chat_member_tag(
+            chat.id,
+            user.id,
+            tag=None,
         )
-        if me.privileges.can_manage_tags:
-            await client.set_chat_member_tag(chat.id, user.id, tag=None)
         await message.reply_text(
             i18n.t("bot.msg.title.deleted", locale=lang),
             parse_mode=pyrogram.enums.ParseMode.HTML,

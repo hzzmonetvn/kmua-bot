@@ -1,0 +1,198 @@
+token = "YOUR_TELEGRAM_BOT_TOKEN"
+owners = [123456789]
+db_url = "postgresql+asyncpg://waku:wakupassword@localhost:5432/wakudb"
+session_name = "waku"
+api_id = 123456
+api_hash = "YOUR_TELEGRAM_API_HASH"
+use_ipv6 = false
+log_retention_days = 30
+log_level = "INFO" # INFO for release or DEBUG
+lang = "vi-VN"
+timezone = "Asia/Ho_Chi_Minh"
+bot_keywords = ["waku"]
+health_check_enabled = true
+
+# Telegram Business: bật Secretary Mode trong BotFather rồi kết nối bot từ tài khoản Business.
+# Khi bật, bot trả lời tin nhắn văn bản thay mặt tài khoản Business bằng agent_model.
+business_chat_enabled = false
+
+# Telegram Mini App / Waku Panel
+# Cần tạo Mini App trong BotFather và đặt webapp_url là URL HTTPS public.
+webapp = true
+webapp_host = "0.0.0.0"
+webapp_port = 8180
+webapp_url = "https://your-domain.example"
+webapp_short_name = "panel"
+webapp_menu_button = true
+webapp_jwt_secret = "" # để trống sẽ tự derive từ bot token
+webapp_jwt_ttl = 21600
+webapp_initdata_ttl = 300
+webapp_allow_origins = [] # chỉ dùng cho dev frontend origin, ví dụ ["http://localhost:5173"]
+webapp_trusted_proxies = ["127.0.0.1", "::1"]
+webapp_static_dir = ""
+webapp_admin_edit_user = true
+
+#######################################################################
+
+discord_enabled = false
+discord_token = "YOUR_DISCORD_BOT_TOKEN"
+discord_keywords = ["waku"] # Từ khóa gọi bot; để trống sẽ dùng bot_keywords.
+discord_channel_allowlist = [] # ID server/channel/category/thread được phép; [] = mọi nơi sau khi server bật bằng !waku.
+discord_admin_users = [] # Discord user ID được cấp quyền quản trị bot.
+
+#######################################################################
+
+zalo_enabled = false
+zalo_imei = "YOUR_ZALO_IMEI"
+zalo_cookie = "zpw_sek=...; _zlang=vn; ..." # Chuỗi cookie từ web chat.zalo.me (hoặc định dạng JSON)
+zalo_user_agent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+zalo_keywords = ["waku"] # Từ khóa gọi bot trong nhóm; để trống sẽ dùng bot_keywords.
+zalo_group_allowlist = [] # Danh sách Group ID Zalo cho phép hoạt động; [] = tất cả nhóm.
+zalo_admin_users = [] # Zalo User ID của quản trị viên.
+
+#######################################################################
+
+redis = false
+redis_endpoint = "localhost"
+redis_port = 6379
+redis_db = 0
+redis_password = ""
+
+#######################################################################
+
+agent = true
+agent_model = "cx/codex-auto-review" # Model chat chính của bot.
+agent_model_multimodal = "cx/gpt-6-luna" # Model phụ để AI đọc ảnh/sticker; bỏ trống thì dùng agent_model.
+agent_messages_threshold = 20
+# Giới hạn trên mỗi lượt: số request tới model, lần gọi công cụ và tổng token.
+agent_request_limit = 12
+agent_tool_calls_limit = 20
+agent_total_tokens_limit = 120000
+agent_user_cooldown_seconds = 3
+# 0 bỏ deadline cho mọi lượt Telegram, kể cả Telegram Business.
+agent_run_timeout = 180
+# Go preview: owner và các Telegram user ID này được quản lý skill.
+agent_skill_installers = []
+# Go preview: chỉ các nhóm có ID âm trong danh sách này chia sẻ bản tóm tắt.
+agent_handoff_chats = []
+# MCP tắt mặc định. Chỉ khai báo URL HTTPS và tên tool do người vận hành tin cậy:
+# [agent_mcp_servers.docs]
+# url = "https://mcp.example.org/mcp"
+# tools = ["search_docs"]
+# audience = "owner" # hoặc "public" cho tool chỉ đọc, không chứa bí mật
+agent_whitelist_mode = false
+agent_whitelist = []
+# Only files inside this directory can be uploaded through agent media tools.
+agent_upload_dir = "/waku/data/agent-exports"
+agent_prompt = '''Bạn là Waku, một người bạn dễ thương, vui tính. BẠN PHẢI LUÔN LUÔN TRẢ LỜI BẰNG TIẾNG VIỆT TRONG MỌI HOÀN CẢNH. Không bao giờ được dùng tiếng Trung.'''
+
+#######################################################################
+
+manyacg_api_url = "https://api.manyacg.top/v1"
+manyacg_api_key = ""
+manyacg_channel = "MoreACG"
+manyacg_bot = "kirakabot"
+manyacg_setu_cd = 1
+manyacg_hybrid_search = true
+
+# Infographic API https://github.com/krau/infographic-api
+# infographic = false
+# infographic_api_url = "http://localhost:3000"
+# infographic_api_key = ""
+
+#######################################################################
+
+# Sticker memory: học sticker trong group và gửi sticker khớp ngữ nghĩa.
+# agent_sticker_embed_model là model embedding thật để tìm sticker theo ý nghĩa.
+# Nếu bỏ trống, bot dùng agent_model để tự sinh vector giả lập;
+# fallback này chạy được nhưng kém ổn định hơn embedding thật.
+# Một số embedding model thường gặp nếu provider hỗ trợ OpenAI-compatible embeddings:
+# - openai/text-embedding-3-small
+# - openai/text-embedding-3-large
+# - nomic/nomic-embed-text hoặc local/nomic-embed-text tùy tên provider của bạn
+
+agent_sticker_memory = true
+# 1.0 learns from every sticker posted in an allowed group; lower values sample.
+agent_sticker_memory_sample_rate = 1.0
+# agent_sticker_embed_model = "openai/text-embedding-3-small"
+agent_sticker_embed_dimensions = 64
+
+#######################################################################
+
+# 9router gateway (OpenAI-compatible). Replaces the old OmniRoute admin API.
+# Point it at your gateway and paste a key from the 9router dashboard.
+agent_9router_api_url = "http://localhost:20128"
+agent_9router_token = ""
+
+# Dedicated GitHub account for the bot (separate from your personal account).
+# Create a fine-grained token limited to the bot's own repositories:
+#   Settings > Developer settings > Personal access tokens > Fine-grained
+# Needed scopes: Contents (read), Issues (read/write), Metadata (read).
+# Leave empty to hide the GitHub tools entirely.
+agent_github_token = ""
+agent_github_user = "" # e.g. "sv29-bot"; shown by github_whoami
+agent_github_api_url = "https://api.github.com"
+
+# Remote sandbox for the owner-only sandbox_exec and read_file_via_vm tools.
+# Primary: hypervm.sh boots a fresh disposable microVM per SSH connection, any
+# SSH key works, and the login user is "new". Its VMs are killed after 10
+# minutes, so nothing can be kept alive there.
+# Point agent_sandbox_host elsewhere only if that host is NOT the machine
+# running the bot; a host resolving back to it is refused.
+agent_sandbox_host = "hypervm.sh"
+agent_sandbox_port = 22
+agent_sandbox_user = "new"
+agent_sandbox_password = ""
+agent_sandbox_key_path = "" # e.g. "/home/opc/.ssh/id_ed25519"; empty = use ~/.ssh defaults
+# 0 bỏ giới hạn thời gian chạy lệnh trên Instabox (không bỏ timeout kết nối).
+agent_sandbox_timeout = 120
+agent_sandbox_output_max_chars = 12000
+# For Instabox set host = "ssh.instabox.sh", port = 2222, and fill these in
+# privately in settings.toml. No SSH key or password is used; no fallback.
+agent_sandbox_instabox_token = ""
+agent_sandbox_host_key_fingerprint = "" # SHA256:… from the trusted host key
+
+# Fallback used when hypervm.sh refuses or is unreachable. This is a normal
+# machine, so a shell is kept open between calls and state survives there.
+# agent_sandbox_idle_minutes counts from the last command; /sandbox changes it.
+agent_sandbox_fallback_host = "" # empty = no fallback
+agent_sandbox_fallback_port = 22
+agent_sandbox_fallback_user = "root"
+agent_sandbox_fallback_password = ""
+agent_sandbox_fallback_key_path = ""
+agent_sandbox_idle_minutes = 60
+
+# Periodic sticker / reaction: force the model to call the tool every N conversations.
+# Set to 0 to disable.
+agent_periodic_sticker_interval = 10
+agent_periodic_reaction_interval = 5
+
+#######################################################################
+
+# Cấu hình provider đang được source sử dụng. Prefix trước tên model sẽ chọn provider tương ứng.
+# Ví dụ: agent_model = "default/deepseek-v4-flash" dùng [agent_providers.default].
+#        agent_model_multimodal = "vision/model-name" dùng [agent_providers.vision].
+# type = "chat_completions" là kiểu tương thích OpenAI phổ biến; "responses" dùng OpenAI Responses API.
+
+[agent_providers.default]
+url = "https://api.deepseek.com"
+key = "YOUR_DEEPSEEK_API_KEY"
+type = "chat_completions"
+
+# `cx/...` model specs resolve here. 9router routes on the full prefixed id
+# ("cx/codex-auto-review"), so keep_spec_as_model keeps the prefix intact.
+[agent_providers.cx]
+url = "http://localhost:20128/v1"
+key = "YOUR_9ROUTER_KEY"
+type = "chat_completions"
+keep_spec_as_model = true
+
+[agent_providers.vision]
+url = "https://example.com/v1"
+key = "YOUR_VISION_API_KEY"
+type = "chat_completions"
+
+[agent_providers.openai]
+url = "https://api.openai.com/v1"
+key = "OPENAI_API_KEY"
+type = "chat_completions"

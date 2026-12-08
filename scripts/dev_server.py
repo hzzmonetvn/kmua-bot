@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+#!/usr/bin/env python
 """Run the panel API without connecting to Telegram.
 
 Frontend work only needs the API and the database. Starting the whole bot for that

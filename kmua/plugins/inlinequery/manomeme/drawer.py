@@ -1,4 +1,4 @@
-"""
+﻿"""
 This module was copied from https://github.com/zhaomaoniu/nonebot-plugin-manosaba-memes and modified.
 
 Original License:
