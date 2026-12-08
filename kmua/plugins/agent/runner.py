@@ -17,7 +17,7 @@ from kmua.common.utils import GROUP_CHAT_TYPES
 from kmua.config import app_config
 from kmua.i18n import i18n
 from kmua.logger import logger
-from kmua.plugins.agent import datatype, provider, quota, safety, state, trace
+from kmua.plugins.agent import datatype, provider, quota, safety, state, status, trace
 from kmua.plugins.agent.cache_stats import log_run_cache_stats
 from kmua.plugins.agent.datatype import AskUserOutput, EndTurn
 from kmua.plugins.agent.output import TypingKeepAlive, reply_output
@@ -205,26 +205,56 @@ async def run_agent(
             subject=subject,
             session=session,
         )
-        if not timeout or timeout <= 0:
+
+        async def execute_turn() -> None:
+            await status.show_turn_start(deps)
             await coro
-            return
+
+        # The turn runs as its own task so the stop button can cancel exactly
+        # this turn, and so cleanup still runs when the caller cancels us.
+        task = asyncio.create_task(execute_turn())
+        token, turn = status.track_turn(chat_id, user_id, task)
+        deps.stop_turn_token = token
         try:
-            await asyncio.wait_for(coro, timeout=timeout)
-        except TimeoutError as e:
-            trace.mark_trace(session, status="timeout", error=e)
-            await _stop_typing_keepalive(typing_keepalive)
-            logger.warning(
-                f"Agent run timed out after {timeout}s for user {user_id} in chat {chat_id}"
-            )
+            if not timeout or timeout <= 0:
+                await task
+                return
             try:
-                err_text = i18n.t(
-                    "bot.msg.agent.errors.interrupted", locale=lang
-                ).format(error="Timeout")
-                await message.reply_text(err_text)
-            except Exception as e:
-                logger.error(
-                    f"Failed to send timeout notice: {e.__class__.__name__} - {e}"
+                await asyncio.wait_for(task, timeout=timeout)
+            except TimeoutError as e:
+                trace.mark_trace(session, status="timeout", error=e)
+                await _stop_typing_keepalive(typing_keepalive)
+                logger.warning(
+                    f"Agent run timed out after {timeout}s for user {user_id} "
+                    f"in chat {chat_id}"
                 )
+                try:
+                    err_text = i18n.t(
+                        "bot.msg.agent.errors.interrupted", locale=lang
+                    ).format(error="Timeout")
+                    await message.reply_text(err_text)
+                except Exception as e:
+                    logger.error(
+                        f"Failed to send timeout notice: {e.__class__.__name__} - {e}"
+                    )
+        except asyncio.CancelledError:
+            trace.mark_trace(session, status="cancelled")
+            # Only the stop button consumes the cancellation; anything else
+            # (shutdown, supervisor) must keep propagating.
+            if turn.stop_requested and not asyncio.current_task().cancelling():
+                await message.reply_text(
+                    "Đã dừng lượt xử lý. Nếu lệnh đã tách khỏi phiên SSH, "
+                    "tiến trình đó có thể vẫn chạy trên VM."
+                )
+                return
+            raise
+        finally:
+            status.active_turns.pop(token, None)
+            deps.stop_turn_token = None
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            await status.clear_status(deps)
     except asyncio.CancelledError:
         trace.mark_trace(session, status="cancelled")
         raise

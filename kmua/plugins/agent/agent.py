@@ -12,6 +12,7 @@ from pydantic_ai import (
     RunContext,
     Tool,
 )
+from pydantic_ai.toolsets import FunctionToolset
 from pyrogram import filters
 from pyrogram.client import Client as PyrogramClient
 
@@ -37,6 +38,7 @@ from . import (
 from .history import compact_history
 from .model_log import ModelActivityLog
 from .output import TypingKeepAlive
+from .tool_status import StatusReportingToolset
 from .prompt import _download_media_with_timeout, build_ctx_info, get_input_prompt
 from .runner import (
     get_chat_model_override,
@@ -324,71 +326,105 @@ if app_config.agent and app_config.agent_model:
         model=model,
         model_settings=provider.make_model_settings(app_config.agent_model_options),
         output_type=[str, datatype.EndTurn, tools.ask_user],
-        tools=[
-            Tool(
-                tools.image_ops,
-                prepare=tools.prepare_image_tools,
-            ),
-            Tool(
-                tools.tg,
-                sequential=True,
-            ),
-            Tool(
-                tools.send_anime_photo,
-                prepare=tools.prepare_manyacg_tools,
-                sequential=True,
-            ),
-            Tool(
-                tools.send_sticker,
-                prepare=tools.prepare_sticker_tools,
-                sequential=True,
-            ),
-            Tool(
-                tools.time_info
-            ),  # Unified IO tools (protocol prefixes: kmua://, work://, telegram://, http(s)://)
-            Tool(
-                tools.read,
-                prepare=tools.prepare_read,
-            ),
-            Tool(
-                tools.write,
-                prepare=tools.prepare_write,
-            ),
-            Tool(
-                tools.edit,
-                prepare=tools.prepare_edit,
-            ),
-            Tool(
-                tools.list,
-                prepare=tools.prepare_list,
-            ),
-            Tool(
-                tools.search,
-                prepare=tools.prepare_search,
-            ),
-            Tool(
-                tools.delete,
-                prepare=tools.prepare_delete,
-            ),
-            Tool(
-                tools.shell,
-                prepare=tools.prepare_shell_tools,
-                sequential=True,
-            ),
-            # Deployment tools restored after the upstream merge.
-            Tool(tools.github_whoami, prepare=tools.prepare_github_tools),
-            Tool(tools.github_list_repos, prepare=tools.prepare_github_tools),
-            Tool(tools.github_read_file, prepare=tools.prepare_github_tools),
-            Tool(tools.github_search_code, prepare=tools.prepare_github_tools),
-            Tool(tools.github_list_issues, prepare=tools.prepare_github_tools),
-            Tool(tools.github_create_issue, prepare=tools.prepare_github_tools),
-            Tool(tools.nine_router_status, prepare=tools.prepare_nine_router_tools),
-            Tool(tools.nine_router_models, prepare=tools.prepare_nine_router_tools),
-            Tool(tools.nine_router_chat, prepare=tools.prepare_nine_router_tools),
-            Tool(tools.sandbox_exec, prepare=tools.prepare_sandbox_tools, sequential=True),
-            Tool(tools.read_file_via_vm, prepare=tools.prepare_sandbox_tools, sequential=True),
-            Tool(tools.change_chat_model, prepare=tools.prepare_owner_control_tools),
-            Tool(tools.request_bot_restart, prepare=tools.prepare_owner_control_tools),
+        toolsets=[
+            StatusReportingToolset(FunctionToolset([
+                Tool(
+                    tools.image_ops,
+                    prepare=tools.prepare_image_tools,
+                ),
+                Tool(
+                    tools.tg,
+                    sequential=True,
+                ),
+                Tool(
+                    tools.send_anime_photo,
+                    prepare=tools.prepare_manyacg_tools,
+                    sequential=True,
+                ),
+                Tool(
+                    tools.send_sticker,
+                    prepare=tools.prepare_sticker_tools,
+                    sequential=True,
+                ),
+                Tool(
+                    tools.time_info
+                ),  # Unified IO tools (protocol prefixes: kmua://, work://, telegram://, http(s)://)
+                Tool(
+                    tools.read,
+                    prepare=tools.prepare_read,
+                ),
+                Tool(
+                    tools.write,
+                    prepare=tools.prepare_write,
+                ),
+                Tool(
+                    tools.edit,
+                    prepare=tools.prepare_edit,
+                ),
+                Tool(
+                    tools.list,
+                    prepare=tools.prepare_list,
+                ),
+                Tool(
+                    tools.search,
+                    prepare=tools.prepare_search,
+                ),
+                Tool(
+                    tools.delete,
+                    prepare=tools.prepare_delete,
+                ),
+                Tool(
+                    tools.shell,
+                    prepare=tools.prepare_shell_tools,
+                    sequential=True,
+                ),
+                # Deployment tools restored after the upstream merge.
+                Tool(tools.github_whoami, prepare=tools.prepare_github_tools),
+                Tool(tools.github_list_repos, prepare=tools.prepare_github_tools),
+                Tool(tools.github_read_file, prepare=tools.prepare_github_tools),
+                Tool(tools.github_search_code, prepare=tools.prepare_github_tools),
+                Tool(tools.github_list_issues, prepare=tools.prepare_github_tools),
+                Tool(tools.github_create_issue, prepare=tools.prepare_github_tools),
+                Tool(tools.nine_router_status, prepare=tools.prepare_nine_router_tools),
+                Tool(tools.nine_router_models, prepare=tools.prepare_nine_router_tools),
+                Tool(tools.nine_router_chat, prepare=tools.prepare_nine_router_tools),
+                Tool(tools.sandbox_exec, prepare=tools.prepare_sandbox_tools, sequential=True),
+                Tool(tools.read_file_via_vm, prepare=tools.prepare_sandbox_tools, sequential=True),
+                Tool(tools.change_chat_model, prepare=tools.prepare_owner_control_tools),
+                Tool(tools.request_bot_restart, prepare=tools.prepare_owner_control_tools),
+                # Group moderation tools; gated per chat by agent_group_manage_enabled.
+                Tool(tools.ban_user, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.kick_user, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.mute_user, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.unmute_user, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.unban_user, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.warn_user, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.reset_user_warnings, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.promote_user, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.demote_user, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.set_member_tag, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.clear_member_tag, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.list_group_members, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.get_group_member_info, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.add_group_member, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.pin_chat_message, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.unpin_chat_message, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.set_chat_title, prepare=tools.prepare_group_moderation_tools),
+                Tool(
+                    tools.set_chat_description,
+                    prepare=tools.prepare_group_moderation_tools,
+                ),
+                Tool(tools.set_chat_permissions, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.set_slow_mode, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.lock_chat, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.unlock_chat, prepare=tools.prepare_group_moderation_tools),
+                Tool(tools.delete_replied_message, prepare=tools.prepare_group_moderation_tools),
+                Tool(
+                    tools.get_or_create_private_invite_link,
+                    prepare=tools.prepare_group_moderation_tools,
+                ),
+                Tool(tools.stop_syncmembers, prepare=tools.prepare_group_moderation_tools),
+            ])),
         ],
         deps_type=datatype.ContextDeps,
         capabilities=safety.build_agent_capabilities(history_processor),

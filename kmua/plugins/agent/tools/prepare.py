@@ -97,3 +97,19 @@ async def prepare_sandbox_tools(
         return None
     return tool_def
 
+
+
+async def prepare_group_moderation_tools(
+    ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    """Show moderation tools only in groups where AI group management is on."""
+    if ctx.deps.chat_id is None or ctx.deps.chat_id >= 0:
+        return None
+    if ctx.deps.is_guest_mode:
+        return None
+    try:
+        chat_config = await database.get_chat_config(ctx.deps.chat_id)
+    except Exception as logger_exc:  # pragma: no cover - defensive
+        logger.warning(f"Group moderation gate failed: {logger_exc}")
+        return None
+    return tool_def if chat_config.agent_group_manage_enabled else None

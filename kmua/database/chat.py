@@ -13,7 +13,7 @@ from kmua.config import runtime_config
 from kmua.database import pagination
 
 from .db import with_session, with_tx
-from .models import ChatConfig, ChatData, UserChatAssociation
+from .models import ChatConfig, ChatData, UserChatAssociation, UserData
 
 # 本地内存缓存：记录已同步到 DB 的群组快照，避免每条消息触发重复 upsert
 # key: chat_id, value: (title, username)
@@ -367,3 +367,58 @@ async def delete_chat(chat_id: int, session: AsyncSession | None = None) -> bool
     _upsert_chat_cache.pop(chat_id, None)
     await memttlcache.delete(f"{_CHAT_CONFIG_CACHE_PREFIX}{chat_id}")
     return True
+
+
+def _is_telegram_chat(chat: ChatData) -> bool:
+    """Exclude Discord bridge pseudo-chats and non-Telegram pseudo servers."""
+    if chat.id >= 0:
+        return False
+    if chat.title.startswith("Discord DM "):
+        return False
+    try:
+        if chat.chat_config.discord_enabled:
+            return False
+    except Exception:
+        pass
+    return True
+
+
+@with_session
+async def list_known_telegram_groups(
+    limit: int = 50, session: AsyncSession | None = None
+) -> list[ChatData]:
+    """Groups the bot already knows, newest first, for the group picker."""
+    assert session is not None
+
+    stmt = (
+        sqlalchemy.select(ChatData)
+        .where(ChatData.id < 0)
+        .order_by(ChatData.updated_at.desc(), ChatData.id.desc())
+        .limit(limit)
+    )
+    result = await session.execute(stmt)
+    groups: list[ChatData] = []
+    for chat in result.scalars().all():
+        config = chat.chat_config
+        if config.discord_enabled or chat.title.startswith("Discord DM "):
+            continue
+        groups.append(chat)
+    return groups
+
+
+@with_session
+async def get_chat_bot_admins(
+    chat_id: int, session: AsyncSession | None = None
+) -> list[tuple[UserData, int | None]]:
+    """Members promoted to bot admin in this chat, with who promoted each."""
+    assert session is not None
+    stmt = (
+        sqlalchemy.select(UserData, UserChatAssociation.promoted_by)
+        .join(UserChatAssociation, UserChatAssociation.user_id == UserData.id)
+        .where(
+            UserChatAssociation.chat_id == chat_id,
+            UserChatAssociation.is_bot_admin.is_(True),
+        )
+        .order_by(UserData.full_name.asc(), UserData.id.asc())
+    )
+    return [(user, promoted_by) for user, promoted_by in (await session.execute(stmt)).all()]
