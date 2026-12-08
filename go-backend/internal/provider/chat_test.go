@@ -17,8 +17,8 @@ func TestChatWireFormat(t *testing.T) {
 	for _, tc := range []struct {
 		kind, route, field, response string
 	}{
-		{"chat_completions", "chat/completions", "messages", `{"choices":[{"message":{"role":"assistant","content":"Chào"}}]}`},
-		{"responses", "responses", "input", `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Chào"}]}]}`},
+		{"chat_completions", "chat/completions", "messages", `{"choices":[{"message":{"role":"assistant","content":"Chào"}}],"usage":{"prompt_tokens":12,"completion_tokens":3}}`},
+		{"responses", "responses", "input", `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Chào"}]}],"usage":{"input_tokens":12,"output_tokens":3}}`},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -40,8 +40,8 @@ func TestChatWireFormat(t *testing.T) {
 				"cx": {URL: server.URL + "/v1", Key: "fixture", Type: tc.kind, KeepSpecAsModel: true},
 			}}}
 			got, err := c.Chat(context.Background(), "reset", []Message{{Role: "user", Content: "Xin chào"}})
-			if err != nil || got != "Chào" {
-				t.Fatalf("Chat: %q, %v", got, err)
+			if err != nil || got.Text != "Chào" || got.InputTokens == nil || *got.InputTokens != 12 || got.OutputTokens == nil || *got.OutputTokens != 3 {
+				t.Fatalf("Chat: %+v, %v", got, err)
 			}
 		})
 	}

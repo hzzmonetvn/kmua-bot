@@ -71,6 +71,10 @@ agent_total_tokens_limit = 120000
 agent_user_cooldown_seconds = 3
 # 0 bỏ deadline cho mọi lượt Telegram, kể cả Telegram Business.
 agent_run_timeout = 180
+# Go preview: owner và các Telegram user ID này được quản lý skill.
+agent_skill_installers = []
+# Go preview: chỉ các nhóm có ID âm trong danh sách này chia sẻ bản tóm tắt.
+agent_handoff_chats = []
 # MCP tắt mặc định. Chỉ khai báo URL HTTPS và tên tool do người vận hành tin cậy:
 # [agent_mcp_servers.docs]
 # url = "https://mcp.example.org/mcp"

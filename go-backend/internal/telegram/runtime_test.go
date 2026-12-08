@@ -17,8 +17,9 @@ import (
 
 type modelFunc func(context.Context, string, []provider.Message) (string, error)
 
-func (m modelFunc) Chat(ctx context.Context, spec string, messages []provider.Message) (string, error) {
-	return m(ctx, spec, messages)
+func (m modelFunc) Chat(ctx context.Context, spec string, messages []provider.Message) (provider.Reply, error) {
+	text, err := m(ctx, spec, messages)
+	return provider.Reply{Text: text}, err
 }
 
 type apiCall struct {
@@ -54,7 +55,7 @@ func TestTextFlowWithHTTPGateways(t *testing.T) {
 			t.Errorf("bad model request: %v", err)
 		}
 		requests = append(requests, payload.Messages)
-		fmt.Fprint(w, `{"choices":[{"message":{"content":"Trả lời"}}]}`)
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"Trả lời"}}],"usage":{"prompt_tokens":77,"completion_tokens":5}}`)
 	}))
 	defer gateway.Close()
 	var calls []apiCall
@@ -79,6 +80,10 @@ func TestTextFlowWithHTTPGateways(t *testing.T) {
 	}
 	if len(calls) != 13 || calls[0].method != "sendMessage" || !strings.Contains(string(calls[0].body["reply_markup"]), stopPrefix) || calls[2].method != "deleteMessage" {
 		t.Fatalf("incorrect status lifecycle: %+v", calls)
+	}
+	var text string
+	if err := json.Unmarshal(calls[1].body["text"], &text); err != nil || text != "Trả lời\n\nToken: input 77 · output 5" {
+		t.Fatalf("incorrect token footer: %q, %v", text, err)
 	}
 }
 

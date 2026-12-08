@@ -34,6 +34,8 @@ type Config struct {
 	AgentPrompt         string              `toml:"agent_prompt"`
 	AgentRunTimeout     int                 `toml:"agent_run_timeout"`
 	BusinessChatEnabled bool                `toml:"business_chat_enabled"`
+	SkillInstallers     []int64             `toml:"agent_skill_installers"`
+	HandoffChats        []int64             `toml:"agent_handoff_chats"`
 }
 
 // Load uses the deployment order: settings, the optional dev overlay in

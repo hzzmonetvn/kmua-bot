@@ -14,12 +14,15 @@ import (
 
 	"waku-go/internal/config"
 	"waku-go/internal/provider"
+	"waku-go/internal/skills"
 	"waku-go/internal/telegram"
 )
 
 func run() error {
 	settings := flag.String("settings", "settings.toml", "Waku settings to load model configuration from")
 	business := flag.Bool("business", false, "enable replies on test Business connections if enabled in settings")
+	skillFile := flag.String("skills", "data/go-skills.json", "persistent Markdown skill library")
+	handoffFile := flag.String("handoff", "data/go-handoff.json", "persistent memory of opted-in groups")
 	flag.Parse()
 	cfg, err := config.Load(*settings)
 	if err != nil {
@@ -30,6 +33,20 @@ func run() error {
 	configID, _, _ := strings.Cut(strings.TrimSpace(cfg.Token), ":")
 	if !regexp.MustCompile(`^[1-9][0-9]*:[A-Za-z0-9_-]+$`).MatchString(token) || testID == configID {
 		return errors.New("set WAKU_TELEGRAM_PREVIEW_TOKEN to a separate test bot token")
+	}
+	registry, err := skills.Open(*skillFile)
+	if err != nil {
+		return fmt.Errorf("open skill library: %w", err)
+	}
+	var handoff *telegram.Handoff
+	if len(cfg.HandoffChats) > 0 {
+		if *skillFile == *handoffFile {
+			return errors.New("skill library and handoff must use different files")
+		}
+		handoff, err = telegram.OpenHandoff(*handoffFile, cfg.HandoffChats)
+		if err != nil {
+			return fmt.Errorf("open handoff memory: %w", err)
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -44,11 +61,19 @@ func run() error {
 	runtime := telegram.NewRuntime(api, provider.Client{Config: cfg}, telegram.Options{
 		Prompt: cfg.AgentPrompt, Timeout: time.Duration(cfg.AgentRunTimeout) * time.Second,
 		BusinessEnabled: *business && cfg.BusinessChatEnabled, Username: me.Username,
+		Skills: registry, SkillInstallers: append(append([]int64(nil), cfg.Owners...), cfg.SkillInstallers...),
+		Handoff: handoff,
 	})
+	compressionDone := make(chan struct{})
+	go func() {
+		defer close(compressionDone)
+		runtime.RunIdleCompression(ctx)
+	}()
 	fmt.Fprintln(os.Stderr, "Telegram text preview running; press Ctrl+C to stop")
 	err = api.Poll(ctx, runtime)
 	stop()
 	runtime.Wait()
+	<-compressionDone
 	if errors.Is(err, context.Canceled) {
 		return nil
 	}
