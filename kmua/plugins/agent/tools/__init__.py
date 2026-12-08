@@ -20,3 +20,9 @@ from .workspace import (
     close_workspace_agentfs,  # noqa: F401
     get_workspace_agentfs,  # noqa: F401
 )
+# Deployment additions restored alongside upstream's agent core.
+from .control import *  # noqa: F403
+from .file_reader import *  # noqa: F403
+from .github import *  # noqa: F403
+from .nine_router import *  # noqa: F403
+from .sandbox import *  # noqa: F403

@@ -55,3 +55,45 @@ async def prepare_image_tools(
     ):
         return tool_def
     return None
+
+
+async def prepare_owner_control_tools(
+    ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    from .control import _verified_owner
+
+    return tool_def if _verified_owner(ctx) else None
+
+
+async def prepare_github_tools(
+    ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    """Show GitHub tools ONLY to the bot owner, and only when a token is set."""
+    if not app_config.agent_github_token:
+        return None
+    if await prepare_owner_control_tools(ctx, tool_def) is None:
+        return None
+    return tool_def
+
+
+async def prepare_nine_router_tools(
+    ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    """Show 9router gateway tools ONLY to the bot owner (app_config.owners)."""
+    if not app_config.agent_9router_api_url:
+        return None
+    if await prepare_owner_control_tools(ctx, tool_def) is None:
+        return None
+    return tool_def
+
+
+async def prepare_sandbox_tools(
+    ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    """Show remote sandbox tools ONLY to the bot owner, and only when configured."""
+    if not app_config.agent_sandbox_host:
+        return None
+    if await prepare_owner_control_tools(ctx, tool_def) is None:
+        return None
+    return tool_def
+
