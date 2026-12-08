@@ -26,6 +26,7 @@ func run() error {
 	chatPolicy := flag.Bool("chat-policy", false, "read chat switches from test PostgreSQL and enable text triggers")
 	skillFile := flag.String("skills", "data/go-skills.json", "persistent Markdown skill library")
 	handoffFile := flag.String("handoff", "data/go-handoff.json", "persistent memory of opted-in groups")
+	stickerExtension := flag.String("sticker-extension", "", "absolute path to trusted sqlite-vec library; enables stickers on a test database copy")
 	flag.Parse()
 	cfg, err := config.Load(*settings)
 	if err != nil {
@@ -80,7 +81,30 @@ func run() error {
 			opts.WakeKeywords = []string{cfg.Nickname}
 		}
 	}
-	runtime := telegram.NewRuntime(api, provider.Client{Config: cfg}, opts)
+	model := provider.Client{Config: cfg}
+	if *stickerExtension != "" {
+		if !*chatPolicy || !cfg.AgentEnabled || !cfg.StickerMemory {
+			return errors.New("sticker preview requires -chat-policy, agent and agent_sticker_memory")
+		}
+		if !(cfg.StickerSampleRate >= 0 && cfg.StickerSampleRate <= 1) {
+			return errors.New("sticker sample rate must be between 0 and 1")
+		}
+		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		index, err := storage.OpenStickerStore(probe, cfg.StickerDBPath, *stickerExtension, cfg.StickerDimensions, true)
+		cancel()
+		if err != nil {
+			return err
+		}
+		defer index.Close()
+		if cfg.StickerDescModel == "" {
+			cfg.StickerDescModel = cfg.MultimodalModel
+		}
+		opts.Stickers = telegram.NewStickerMemory(index, model, api, telegram.StickerOptions{
+			DescriptionModel: cfg.StickerDescModel, DescriptionPrompt: cfg.StickerDescPrompt,
+			EmbeddingModel: cfg.StickerEmbedModel, Dimensions: cfg.StickerDimensions, SampleRate: cfg.StickerSampleRate,
+		})
+	}
+	runtime := telegram.NewRuntime(api, model, opts)
 	compressionDone := make(chan struct{})
 	go func() {
 		defer close(compressionDone)

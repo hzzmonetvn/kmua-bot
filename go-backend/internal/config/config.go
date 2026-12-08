@@ -25,6 +25,11 @@ type Config struct {
 	JobStoreDBURL       string              `toml:"jobstore_db_url"`
 	StickerMemory       bool                `toml:"agent_sticker_memory"`
 	StickerDBPath       string              `toml:"agent_sticker_db_path"`
+	StickerSampleRate   float64             `toml:"agent_sticker_memory_sample_rate"`
+	StickerEmbedModel   string              `toml:"agent_sticker_embed_model"`
+	StickerDimensions   int                 `toml:"agent_sticker_embed_dimensions"`
+	StickerDescModel    string              `toml:"agent_sticker_description_model"`
+	StickerDescPrompt   string              `toml:"agent_sticker_description_prompt"`
 	AgentModel          string              `toml:"agent_model"`
 	MultimodalModel     string              `toml:"agent_model_multimodal"`
 	Providers           map[string]Provider `toml:"agent_providers"`
@@ -49,6 +54,9 @@ func Load(path string) (Config, error) {
 	cfg := Config{
 		DBURL:             "sqlite+aiosqlite:///./data/waku.db",
 		StickerDBPath:     "data/sticker_vec.db",
+		StickerSampleRate: 0.5,
+		StickerDimensions: 1024,
+		StickerDescPrompt: "Describe the emotion or meaning this sticker conveys in one or two sentences. Focus on how it would be used in conversation.",
 		AgentModel:        "default/gpt-4.1",
 		AgentRunTimeout:   180,
 		Nickname:          "waku",
@@ -66,8 +74,11 @@ func Load(path string) (Config, error) {
 	}
 	for key, field := range map[string]*string{
 		"TOKEN": &cfg.Token, "DB_URL": &cfg.DBURL, "JOBSTORE_DB_URL": &cfg.JobStoreDBURL,
-		"AGENT_STICKER_DB_PATH": &cfg.StickerDBPath,
-		"AGENT_MODEL":           &cfg.AgentModel, "AGENT_MODEL_MULTIMODAL": &cfg.MultimodalModel,
+		"AGENT_STICKER_DB_PATH":            &cfg.StickerDBPath,
+		"AGENT_STICKER_EMBED_MODEL":        &cfg.StickerEmbedModel,
+		"AGENT_STICKER_DESCRIPTION_MODEL":  &cfg.StickerDescModel,
+		"AGENT_STICKER_DESCRIPTION_PROMPT": &cfg.StickerDescPrompt,
+		"AGENT_MODEL":                      &cfg.AgentModel, "AGENT_MODEL_MULTIMODAL": &cfg.MultimodalModel,
 		"WEBAPP_JWT_SECRET": &cfg.WebAppJWTSecret, "AGENT_PROMPT": &cfg.AgentPrompt,
 		"NICKNAME": &cfg.Nickname,
 	} {
@@ -97,9 +108,10 @@ func Load(path string) (Config, error) {
 		}
 	}
 	for key, field := range map[string]*int{
-		"WAKU_AGENT_RUN_TIMEOUT":   &cfg.AgentRunTimeout,
-		"WAKU_WEBAPP_JWT_TTL":      &cfg.WebAppJWTTTL,
-		"WAKU_WEBAPP_INITDATA_TTL": &cfg.WebAppInitDataTTL,
+		"WAKU_AGENT_RUN_TIMEOUT":              &cfg.AgentRunTimeout,
+		"WAKU_AGENT_STICKER_EMBED_DIMENSIONS": &cfg.StickerDimensions,
+		"WAKU_WEBAPP_JWT_TTL":                 &cfg.WebAppJWTTTL,
+		"WAKU_WEBAPP_INITDATA_TTL":            &cfg.WebAppInitDataTTL,
 	} {
 		if raw, ok := os.LookupEnv(key); ok {
 			value, err := strconv.Atoi(raw)
@@ -108,6 +120,13 @@ func Load(path string) (Config, error) {
 			}
 			*field = value
 		}
+	}
+	if raw, ok := os.LookupEnv("WAKU_AGENT_STICKER_MEMORY_SAMPLE_RATE"); ok {
+		rate, err := strconv.ParseFloat(raw, 64)
+		if err != nil || !(rate >= 0 && rate <= 1) {
+			return Config{}, errors.New("WAKU_AGENT_STICKER_MEMORY_SAMPLE_RATE must be between 0 and 1")
+		}
+		cfg.StickerSampleRate = rate
 	}
 	if raw, ok := os.LookupEnv("WAKU_AGENT_WHITELIST"); ok {
 		var value struct{ IDs []int64 }

@@ -48,7 +48,13 @@ Use `/chat <text>` to start a turn, the stop button to cancel, and `/forget` to 
 
 Add `-chat-policy` to test automatic text replies using an isolated PostgreSQL copy. With `agent = true`, group messages wake the bot via a configured keyword, its username, or a direct reply to one of its messages. Direct messages require `dm_ai_enabled`; groups must exist in `chat_data` and allow `ai_reply`. These switches and `agent_whitelist_mode` also apply to `/chat` when this flag is enabled. If the database check fails, the bot does not call the model. Forum replies keep their thread ID. Telegram can only trigger on messages it actually delivers to the test bot.
 
-Ordinary preview history is in memory and not shared with the production bot. Guest mode, rich drafts, executable tools, media, sticker learning and Python's transient user-block state are not implemented in this runtime. Tests use local HTTP fixtures rather than a live bot or gateway.
+Ordinary preview history is in memory and not shared with the production bot. Guest mode, rich drafts, executable tools, general media handling and Python's transient user-block state are not implemented in this runtime. Tests use local HTTP fixtures rather than a live bot or gateway.
+
+### Sticker preview
+
+With `-chat-policy`, `agent = true`, and `agent_sticker_memory = true`, add `-sticker-extension /absolute/path/to/vec0.so`. Use a trusted native sqlite-vec library and point `agent_sticker_db_path` at an isolated copy of the legacy SQLite database, not the running bot's file. The preview learns static WebP stickers in enabled groups and supports `/sticker <mood>` to search and send a match from that group. An already known sticker updates its cached Telegram ID without another description request. Telegram file IDs belong to the bot that received them, so resend stickers to the test bot before testing delivery.
+
+Keep the existing embedding model and dimensions to reuse its vectors. Startup checks the vector dimensions and refuses to create or migrate the database. This preview does not learn new animated/video stickers, apply legacy retention cleanup, or send stickers automatically during model turns.
 
 ### Skills and shared group memory
 

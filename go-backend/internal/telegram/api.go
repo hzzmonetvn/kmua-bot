@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"path"
+	"strings"
 	"time"
 )
 
@@ -31,6 +34,14 @@ type Message struct {
 	ReplyTo    *Message `json:"reply_to_message"`
 	ThreadID   int64    `json:"message_thread_id"`
 	IsTopic    bool     `json:"is_topic_message"`
+	Sticker    *Sticker `json:"sticker"`
+}
+
+type Sticker struct {
+	ID       string `json:"file_id"`
+	UniqueID string `json:"file_unique_id"`
+	Animated bool   `json:"is_animated"`
+	Video    bool   `json:"is_video"`
 }
 
 type Callback struct {
@@ -58,12 +69,14 @@ type Connection struct {
 
 type API struct {
 	base   string
+	files  string
 	client *http.Client
 }
 
 func NewAPI(testToken string) *API {
 	return &API{
 		base:   "https://api.telegram.org/bot" + testToken + "/",
+		files:  "https://api.telegram.org/file/bot" + testToken + "/",
 		client: &http.Client{Timeout: 40 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 }
@@ -124,8 +137,8 @@ func (a *API) Connection(ctx context.Context, id string) (Connection, error) {
 	return result, err
 }
 
-func (a *API) Send(ctx context.Context, dest Message, text, stop string) (int64, error) {
-	params := map[string]any{"chat_id": dest.Chat.ID, "text": text}
+func replyAddress(dest Message) map[string]any {
+	params := map[string]any{"chat_id": dest.Chat.ID}
 	if dest.BusinessID != "" {
 		params["business_connection_id"] = dest.BusinessID
 	}
@@ -135,6 +148,12 @@ func (a *API) Send(ctx context.Context, dest Message, text, stop string) (int64,
 	if dest.ID != 0 {
 		params["reply_parameters"] = map[string]any{"message_id": dest.ID}
 	}
+	return params
+}
+
+func (a *API) Send(ctx context.Context, dest Message, text, stop string) (int64, error) {
+	params := replyAddress(dest)
+	params["text"] = text
 	if stop != "" {
 		params["reply_markup"] = map[string]any{"inline_keyboard": [][]map[string]string{{{"text": "⏹ Dừng tác vụ", "callback_data": stop}}}}
 	}
@@ -143,6 +162,43 @@ func (a *API) Send(ctx context.Context, dest Message, text, stop string) (int64,
 	}
 	err := a.call(ctx, "sendMessage", params, &result)
 	return result.ID, err
+}
+
+func (a *API) SendSticker(ctx context.Context, dest Message, file string) error {
+	params := replyAddress(dest)
+	params["sticker"] = file
+	return a.call(ctx, "sendSticker", params, nil)
+}
+
+func (a *API) DownloadSticker(ctx context.Context, file string) ([]byte, error) {
+	const maxBytes = 1 << 20
+	var info struct {
+		Path string `json:"file_path"`
+		Size int64  `json:"file_size"`
+	}
+	if err := a.call(ctx, "getFile", map[string]string{"file_id": file}, &info); err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(info.Path, "stickers/") || info.Path != path.Clean(info.Path) || strings.ContainsAny(info.Path, "\\?#%\r\n") || info.Size > maxBytes {
+		return nil, fmt.Errorf("Telegram returned an invalid sticker file")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.files+(&url.URL{Path: info.Path}).EscapedPath(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("Telegram could not prepare sticker download")
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("Telegram sticker download failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("Telegram sticker download returned HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil || len(data) > maxBytes || len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return nil, fmt.Errorf("Telegram response is not a bounded WebP sticker")
+	}
+	return data, nil
 }
 
 func (a *API) Delete(ctx context.Context, chat, id int64) error {

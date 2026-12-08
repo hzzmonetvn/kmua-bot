@@ -41,6 +41,7 @@ type Options struct {
 	Skills          *skills.Registry
 	SkillInstallers []int64
 	Handoff         *Handoff
+	Stickers        *StickerMemory
 }
 
 type conversation struct {
@@ -104,6 +105,10 @@ func (r *Runtime) Handle(ctx context.Context, update Update) {
 	default:
 		return
 	}
+	if m.Sticker != nil {
+		r.learnSticker(ctx, *m)
+		return
+	}
 	text := strings.TrimSpace(m.Text)
 	if text == "" {
 		return
@@ -136,6 +141,9 @@ func (r *Runtime) Handle(ctx context.Context, update Update) {
 			if text == "" {
 				return
 			}
+		case "/sticker":
+			r.sendMatchingSticker(ctx, *m, strings.TrimSpace(text[len(first):]))
+			return
 		case "/forget":
 			if r.options.Handoff.includes(m.Chat.ID) && (m.Chat.Type == "group" || m.Chat.Type == "supergroup") {
 				r.notice(ctx, *m, "Nhóm này dùng bộ nhớ chung. /forget không xóa bộ nhớ của cả nhóm.")

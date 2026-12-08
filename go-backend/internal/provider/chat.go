@@ -64,10 +64,6 @@ func (c Client) Chat(ctx context.Context, spec string, messages []Message) (Repl
 	if err != nil {
 		return Reply{}, err
 	}
-	endpoint, err := url.Parse(cfg.URL)
-	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
-		return Reply{}, errors.New("invalid model gateway base URL")
-	}
 	inputField, route := "messages", "chat/completions"
 	switch cfg.Type {
 	case "", "chat_completions":
@@ -76,13 +72,29 @@ func (c Client) Chat(ctx context.Context, spec string, messages []Message) (Repl
 	default:
 		return Reply{}, errors.New("unsupported model gateway API type")
 	}
-	body, err := json.Marshal(map[string]any{"model": model, inputField: messages})
+	return c.complete(ctx, cfg, route, map[string]any{"model": model, inputField: messages})
+}
+
+func (c Client) complete(ctx context.Context, cfg config.Provider, route string, payload any) (Reply, error) {
+	data, err := c.request(ctx, cfg, route, payload)
 	if err != nil {
 		return Reply{}, err
 	}
+	return decodeReply(data, route)
+}
+
+func (c Client) request(ctx context.Context, cfg config.Provider, route string, payload any) ([]byte, error) {
+	endpoint, err := url.Parse(cfg.URL)
+	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
+		return nil, errors.New("invalid model gateway base URL")
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.JoinPath(route).String(), bytes.NewReader(body))
 	if err != nil {
-		return Reply{}, errors.New("could not prepare model gateway request")
+		return nil, errors.New("could not prepare model gateway request")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if cfg.Key != "" {
@@ -98,24 +110,28 @@ func (c Client) Chat(ctx context.Context, spec string, messages []Message) (Repl
 	resp, err := noRedirect.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return Reply{}, ctx.Err()
+			return nil, ctx.Err()
 		}
-		return Reply{}, errors.New("model gateway request failed")
+		return nil, errors.New("model gateway request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Reply{}, fmt.Errorf("model gateway returned HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("model gateway returned HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		if ctx.Err() != nil {
-			return Reply{}, ctx.Err()
+			return nil, ctx.Err()
 		}
-		return Reply{}, errors.New("could not read model gateway response")
+		return nil, errors.New("could not read model gateway response")
 	}
 	if len(data) > maxResponseBytes {
-		return Reply{}, errors.New("model gateway response too large")
+		return nil, errors.New("model gateway response too large")
 	}
+	return data, nil
+}
+
+func decodeReply(data []byte, route string) (Reply, error) {
 	var result struct {
 		Status string `json:"status"`
 		Usage  struct {
