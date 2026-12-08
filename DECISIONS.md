@@ -123,3 +123,22 @@ commits:
 - Production schema migrated to `e5f6a7b8c9d0` beforehand, with a verified
   backup at `data/backups/wakudb-pre-merge-20261208065117.dump`; row counts
   unchanged (1782 users / 12 chats / 11 quotes).
+
+## Deployment (2026-12-08)
+
+Production was swapped onto the merged build from `/home/opc/waku-deploy`
+(worktree of `upstream-merged`).
+
+- Image: `localhost/waku-bot:local` rebuilt from the merged tree (tag 78e4ac1c).
+- Previous image kept as `localhost/waku-bot:rollback-20261208` (324468af).
+- Sync copied `kmua/`, dropped the old `waku/` directory, refreshed the
+  Dockerfile, compose file, entrypoint, alembic and webapp sources. `data/`,
+  `logs/`, `pgdata/` and `settings.toml` were excluded and untouched.
+- Startup ran `alembic upgrade head` as a no-op; DB stayed at `e5f6a7b8c9d0`.
+- Health: `running/healthy`, `bot_id=8928065766`, restart count 0.
+- Verified inside the container: 50 agent tools including `ban_user`/`mute_user`,
+  the stop-turn callback module present, 45 panel API routes registered.
+
+Rollback is two steps: `bash /home/opc/waku-deploy/rollback.sh` restores the
+old image and recreates the container; the old source tree is still in git at
+`e1005f7c` and can be restored with `git checkout`.
