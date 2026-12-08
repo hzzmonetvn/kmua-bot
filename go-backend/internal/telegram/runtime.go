@@ -42,6 +42,8 @@ type Options struct {
 	SkillInstallers []int64
 	Handoff         *Handoff
 	Stickers        *StickerMemory
+	Owners          []int64
+	Run             func(context.Context, string) (string, error)
 }
 
 type conversation struct {
@@ -143,6 +145,9 @@ func (r *Runtime) Handle(ctx context.Context, update Update) {
 			}
 		case "/sticker":
 			r.sendMatchingSticker(ctx, *m, strings.TrimSpace(text[len(first):]))
+			return
+		case "/run":
+			r.runSandbox(ctx, *m, strings.TrimSpace(text[len(first):]))
 			return
 		case "/forget":
 			if r.options.Handoff.includes(m.Chat.ID) && (m.Chat.Type == "group" || m.Chat.Type == "supergroup") {

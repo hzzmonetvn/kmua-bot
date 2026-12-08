@@ -48,6 +48,8 @@ Use `/chat <text>` to start a turn, the stop button to cancel, and `/forget` to 
 
 Add `-chat-policy` to test automatic text replies using an isolated PostgreSQL copy. With `agent = true`, group messages wake the bot via a configured keyword, its username, or a direct reply to one of its messages. Direct messages require `dm_ai_enabled`; groups must exist in `chat_data` and allow `ai_reply`. These switches and `agent_whitelist_mode` also apply to `/chat` when this flag is enabled. If the database check fails, the bot does not call the model. Forum replies keep their thread ID. Telegram can only trigger on messages it actually delivers to the test bot.
 
+Owners may use `/run <shell command>` to execute on the configured SSH sandbox. The host must be pinned by SHA256 fingerprint; Instabox uses its token as the SSH username and never sends a key. Results are bounded and capped at ten minutes. Never route this preview at production data.
+
 Ordinary preview history is in memory and not shared with the production bot. Guest mode, rich drafts, executable tools, general media handling and Python's transient user-block state are not implemented in this runtime. Tests use local HTTP fixtures rather than a live bot or gateway.
 
 ### Sticker preview

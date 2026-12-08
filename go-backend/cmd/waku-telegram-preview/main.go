@@ -15,6 +15,7 @@ import (
 
 	"waku-go/internal/config"
 	"waku-go/internal/provider"
+	"waku-go/internal/sandbox"
 	"waku-go/internal/skills"
 	"waku-go/internal/storage"
 	"waku-go/internal/telegram"
@@ -82,6 +83,18 @@ func run() error {
 		}
 	}
 	model := provider.Client{Config: cfg}
+	if cfg.SandboxHost != "" {
+		runner, err := sandbox.New(sandbox.Config{
+			Host: cfg.SandboxHost, Port: cfg.SandboxPort, User: cfg.SandboxUser,
+			Token: cfg.SandboxToken, KeyPath: cfg.SandboxKeyPath,
+			Fingerprint: cfg.SandboxFingerprint, Timeout: time.Duration(cfg.SandboxTimeout) * time.Second,
+		})
+		if err != nil {
+			return err
+		}
+		opts.Run = runner.Run
+		opts.Owners = append([]int64(nil), cfg.Owners...)
+	}
 	if *stickerExtension != "" {
 		if !*chatPolicy || !cfg.AgentEnabled || !cfg.StickerMemory {
 			return errors.New("sticker preview requires -chat-policy, agent and agent_sticker_memory")

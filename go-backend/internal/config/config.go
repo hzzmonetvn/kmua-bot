@@ -46,6 +46,13 @@ type Config struct {
 	Nickname            string              `toml:"nickname"`
 	AgentWhitelistMode  bool                `toml:"agent_whitelist_mode"`
 	AgentWhitelist      []int64             `toml:"agent_whitelist"`
+	SandboxHost         string              `toml:"agent_sandbox_host"`
+	SandboxPort         int                 `toml:"agent_sandbox_port"`
+	SandboxUser         string              `toml:"agent_sandbox_user"`
+	SandboxToken        string              `toml:"agent_sandbox_instabox_token"`
+	SandboxKeyPath      string              `toml:"agent_sandbox_key_path"`
+	SandboxFingerprint  string              `toml:"agent_sandbox_host_key_fingerprint"`
+	SandboxTimeout      int                 `toml:"agent_sandbox_timeout"`
 }
 
 // Load uses the deployment order: settings, the optional dev overlay in
