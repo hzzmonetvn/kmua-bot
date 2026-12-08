@@ -14,9 +14,11 @@ from kmua.common import ops
 from kmua.config import app_config
 from kmua.database.models import ChatConfig
 from kmua.logger import logger
+from kmua.services import rss as rss_service
+from kmua.services.rss import redact_url
 from kmua.webapp import audit
 from kmua.webapp.deps import ChatAdminCtx, client_key
-from kmua.webapp.errors import ApiError, ErrorCode, not_found
+from kmua.webapp.errors import ApiError, ErrorCode, forbidden, not_found
 from kmua.webapp.ratelimit import write_limiter
 from kmua.webapp.schemas import (
     TITLE_PERMISSION_KEYS,
@@ -27,10 +29,16 @@ from kmua.webapp.schemas import (
     ChatDetailOut,
     PageOut,
     QuoteOut,
+    RssSubscriptionIn,
+    RssSubscriptionOut,
+    RssSubscriptionPatch,
     SyncMembersOut,
     TitlePermissionsIn,
+    VerifyQuestionOut,
+    VerifyQuestionsIn,
+    VerifyQuestionsOut,
 )
-from kmua.webapp.serializers import chat_config_out, quote_out
+from kmua.webapp.serializers import chat_config_out, quote_out, rss_subscription_out
 
 router = APIRouter(prefix="/api/chats", tags=["chats"])
 
@@ -63,6 +71,7 @@ async def read_chat(ctx: ChatAdminCtx) -> ChatDetailOut:
         config=chat_config_out(chat.chat_config),
         created_at=chat.created_at.isoformat() if chat.created_at else "",
         can_manage=True,
+        is_blocked=chat.is_blocked,
     )
 
 
@@ -76,8 +85,9 @@ async def update_chat_config(
     the inline /config keyboard also writes, and full replacement makes the
     last writer's intent unambiguous instead of interleaving partial updates.
 
-    `title_permissions` is deliberately not part of this payload - it has its own
-    endpoint, so saving the toggles page cannot wipe the permissions page.
+    `title_permissions` and `verify_questions` are deliberately not part of this
+    payload - each has its own endpoint, so saving the toggles page cannot wipe
+    the permissions page or the question bank.
     """
     write_limiter.check(client_key(request, ctx.user.id))
 
@@ -86,20 +96,30 @@ async def update_chat_config(
         waifu_enabled=payload.waifu_enabled,
         delete_events_enabled=payload.delete_events_enabled,
         unpin_channel_pin_enabled=payload.unpin_channel_pin_enabled,
-        message_search_enabled=payload.message_search_enabled,
         quote_probability=payload.quote_probability,
         quote_pin_message=payload.quote_pin_message,
         title_permissions=current.title_permissions,
         greeting=payload.greeting,
         ai_reply=payload.ai_reply,
-        bot_reply=payload.bot_reply,
         ai_reply_other_bots_enabled=payload.ai_reply_other_bots_enabled,
         ai_comment=payload.ai_comment,
         setu_enabled=payload.setu_enabled,
         convert_b23_enabled=payload.convert_b23_enabled,
         parse_artwork_enabled=payload.parse_artwork_enabled,
+        parse_sites_enabled=payload.parse_sites_enabled,
         pick_bottle_enabled=payload.pick_bottle_enabled,
         group_memory_enabled=payload.group_memory_enabled,
+        sticker_memory_enabled=payload.sticker_memory_enabled,
+        parse_wechat_enabled=payload.parse_wechat_enabled,
+        rss_agent_summary=payload.rss_agent_summary,
+        rss_agent_broadcast=payload.rss_agent_broadcast,
+        verify_enabled=payload.verify_enabled,
+        verify_strategy=payload.verify_strategy,
+        verify_method=payload.verify_method,
+        verify_max_attempts=payload.verify_max_attempts,
+        verify_timeout_seconds=payload.verify_timeout_seconds,
+        verify_fail_action=payload.verify_fail_action,
+        verify_questions=current.verify_questions,
         lang=payload.lang,
     )
 
@@ -107,7 +127,14 @@ async def update_chat_config(
         audit.FieldChange(field=name, old=old, new=new)
         for name, old, new in _diff_config(current, new_config)
     ]
-    saved = await database.update_chat_config(ctx.chat.id, new_config)
+    saved = await database.update_chat_config_fields(
+        ctx.chat.id,
+        {
+            name: getattr(new_config, name)
+            for name in new_config.to_dict()
+            if name not in {"title_permissions", "verify_questions"}
+        },
+    )
 
     if changes:
         audit.record(
@@ -146,13 +173,14 @@ async def update_title_permissions(
     write_limiter.check(client_key(request, ctx.user.id))
 
     config = ctx.chat.chat_config
+    old_permissions = config.title_permissions or {}
     permissions = {
         key: bool(payload.permissions.get(key, False))
         for key in sorted(TITLE_PERMISSION_KEYS)
     }
-    old_permissions = config.title_permissions or {}
-    config.title_permissions = permissions
-    saved = await database.update_chat_config(ctx.chat.id, config)
+    saved = await database.update_chat_config_fields(
+        ctx.chat.id, {"title_permissions": permissions}
+    )
 
     audit.record(
         action="chat.title_permissions.update",
@@ -170,6 +198,44 @@ async def update_title_permissions(
         ],
     )
     return chat_config_out(saved)
+
+
+@router.get("/{chat_id}/verify-questions", response_model=VerifyQuestionsOut)
+async def read_verify_questions(ctx: ChatAdminCtx) -> VerifyQuestionsOut:
+    questions = ctx.chat.chat_config.verify_questions
+    return VerifyQuestionsOut(
+        questions=[VerifyQuestionOut.model_validate(q) for q in questions]
+    )
+
+
+@router.put("/{chat_id}/verify-questions", response_model=VerifyQuestionsOut)
+async def update_verify_questions(
+    request: Request, ctx: ChatAdminCtx, payload: VerifyQuestionsIn
+) -> VerifyQuestionsOut:
+    """Replace the whole question bank.
+
+    The payload is the complete desired state - like title permissions, saving
+    the bank must not interleave with config writes.
+    """
+    write_limiter.check(client_key(request, ctx.user.id))
+
+    config = ctx.chat.chat_config
+    old = config.verify_questions
+    new = [q.model_dump() for q in payload.questions]
+    saved = await database.update_chat_config_fields(
+        ctx.chat.id, {"verify_questions": new}
+    )
+
+    audit.record(
+        action="chat.verify_questions.update",
+        actor_id=ctx.user.id,
+        actor_roles=ctx.user.roles,
+        target=ctx.chat.id,
+        changes=[audit.FieldChange(field="verify_questions", old=old, new=new)],
+    )
+    return VerifyQuestionsOut(
+        questions=[VerifyQuestionOut.model_validate(q) for q in saved.verify_questions]
+    )
 
 
 @router.get("/{chat_id}/admins", response_model=list[ChatAdminOut])
@@ -245,9 +311,7 @@ async def sync_members(request: Request, ctx: ChatAdminCtx) -> SyncMembersOut:
     cooldown_key = f"sync_members:{ctx.chat.id}"
     if await common.memttlcache.get(cooldown_key):
         raise ApiError(ErrorCode.COOLDOWN, "Members were synced recently")
-    await common.memttlcache.set(
-        cooldown_key, True, app_config.cachettl_sync_members
-    )
+    await common.memttlcache.set(cooldown_key, True, app_config.cachettl_sync_members)
 
     try:
         result = await ops.sync_chat_members(ctx.chat.id)
@@ -310,4 +374,155 @@ async def delete_chat_quote(
         actor_roles=ctx.user.roles,
         target=f"{ctx.chat.id}",
         extra={"link": link},
+    )
+
+
+# ------------------------------------------------------------------ rss
+
+
+@router.get("/{chat_id}/rss", response_model=PageOut[RssSubscriptionOut])
+async def list_chat_rss(
+    ctx: ChatAdminCtx,
+    page: int = Query(1, ge=1),
+    size: int = Query(20, ge=1, le=100),
+) -> PageOut[RssSubscriptionOut]:
+    if not app_config.rss_enabled:
+        raise ApiError(ErrorCode.FEATURE_DISABLED, "RSS is disabled")
+    if not await database.is_rss_allowed(ctx.chat.id):
+        raise forbidden(ErrorCode.FORBIDDEN, "RSS is not enabled for this chat")
+
+    result = await database.get_chat_subscriptions_paged(
+        ctx.chat.id, page=page, size=size
+    )
+    return PageOut[RssSubscriptionOut](
+        items=[rss_subscription_out(sub) for sub in result.items],
+        total=result.total,
+        page=result.page,
+        size=result.size,
+    )
+
+
+@router.post("/{chat_id}/rss", response_model=RssSubscriptionOut, status_code=201)
+async def add_chat_rss(
+    request: Request, ctx: ChatAdminCtx, payload: RssSubscriptionIn
+) -> RssSubscriptionOut:
+    if not app_config.rss_enabled:
+        raise ApiError(ErrorCode.FEATURE_DISABLED, "RSS is disabled")
+    if not await database.is_rss_allowed(ctx.chat.id):
+        raise forbidden(ErrorCode.FORBIDDEN, "RSS is not enabled for this chat")
+    write_limiter.check(client_key(request, ctx.user.id))
+
+    url = payload.url.strip()
+    if not url.startswith(("http://", "https://")):
+        raise ApiError(ErrorCode.VALIDATION_FAILED, "URL must be http(s)")
+
+    # Validate synchronously: subscribing to a URL that cannot be fetched would
+    # otherwise be a silent never-pushing subscription.
+    try:
+        result = await rss_service.fetch_feed(url)
+    except Exception as e:
+        raise ApiError(
+            ErrorCode.VALIDATION_FAILED, f"Feed unreachable: {e.__class__.__name__}"
+        )
+
+    sub, reason = await database.add_subscription(
+        ctx.chat.id, url, created_by=ctx.user.id
+    )
+    if sub is None:
+        if reason == "already_subscribed":
+            raise ApiError(ErrorCode.CONFLICT, "Already subscribed", 409)
+        raise ApiError(ErrorCode.CONFLICT, "Subscription limit reached", 409)
+
+    # Seed the seen window immediately, matching the command path and the poll
+    # job's first-fetch rule: no history flood on the next poll.
+    await database.record_fetch_success(
+        sub.feed_id,
+        title=result.feed_title,
+        etag=result.etag,
+        last_modified=result.last_modified,
+        seen_entry_ids=[e.entry_id for e in result.entries],
+    )
+
+    # The response reflects the fetch we just recorded, so re-read with the feed
+    # joined rather than serializing the pre-fetch snapshot.
+    fresh = next(
+        s
+        for s in await database.get_chat_subscriptions(ctx.chat.id)
+        if s.feed_id == sub.feed_id
+    )
+
+    audit.record(
+        action="chat.rss.add",
+        actor_id=ctx.user.id,
+        actor_roles=ctx.user.roles,
+        target=f"{ctx.chat.id}",
+        extra={"url": redact_url(url)},
+    )
+    return rss_subscription_out(fresh)
+
+
+@router.patch("/{chat_id}/rss/{feed_id}", response_model=list[RssSubscriptionOut])
+async def update_chat_rss(
+    request: Request,
+    ctx: ChatAdminCtx,
+    payload: RssSubscriptionPatch,
+    feed_id: int = Path(description="Feed the subscription points at"),
+) -> list[RssSubscriptionOut]:
+    if not app_config.rss_enabled:
+        raise ApiError(ErrorCode.FEATURE_DISABLED, "RSS is disabled")
+    if not await database.is_rss_allowed(ctx.chat.id):
+        raise forbidden(ErrorCode.FORBIDDEN, "RSS is not enabled for this chat")
+    write_limiter.check(client_key(request, ctx.user.id))
+
+    fields = payload.model_fields_set
+    updated = False
+    if "paused" in fields and payload.paused is not None:
+        updated = (
+            await database.set_subscription_paused(ctx.chat.id, feed_id, payload.paused)
+            or updated
+        )
+    if "interval_minutes" in fields:
+        updated = (
+            await database.set_subscription_interval(
+                ctx.chat.id, feed_id, payload.interval_minutes
+            )
+            or updated
+        )
+    if not updated:
+        raise not_found(ErrorCode.NOT_FOUND, "Subscription not found")
+
+    audit.record(
+        action="chat.rss.update",
+        actor_id=ctx.user.id,
+        actor_roles=ctx.user.roles,
+        target=f"{ctx.chat.id}",
+        extra={"feed_id": feed_id, "paused": payload.paused},
+    )
+    # Return the whole list, matching the other chat-level write endpoints: the
+    # frontend gets the server's actual state instead of reconciling itself.
+    subs = await database.get_chat_subscriptions(ctx.chat.id)
+    return [rss_subscription_out(sub) for sub in subs]
+
+
+@router.delete("/{chat_id}/rss/{feed_id}", status_code=204)
+async def delete_chat_rss(
+    request: Request,
+    ctx: ChatAdminCtx,
+    feed_id: int = Path(description="Feed the subscription points at"),
+) -> None:
+    if not app_config.rss_enabled:
+        raise ApiError(ErrorCode.FEATURE_DISABLED, "RSS is disabled")
+    if not await database.is_rss_allowed(ctx.chat.id):
+        raise forbidden(ErrorCode.FORBIDDEN, "RSS is not enabled for this chat")
+    write_limiter.check(client_key(request, ctx.user.id))
+
+    if not await database.remove_subscription(ctx.chat.id, feed_id):
+        raise not_found(ErrorCode.NOT_FOUND, "Subscription not found")
+
+    audit.record(
+        action="chat.rss.delete",
+        actor_id=ctx.user.id,
+        actor_roles=ctx.user.roles,
+        target=f"{ctx.chat.id}",
+        extra={"feed_id": feed_id},
     )

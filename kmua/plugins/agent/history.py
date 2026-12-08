@@ -344,3 +344,20 @@ __all__ = [
     "find_deferred_tool_call_index",
     "truncate_multimodal",
 ]
+
+
+def filter_empty_model_responses(messages: Sequence[ModelMessage]) -> list[ModelMessage]:
+    """Remove assistant responses that have neither content nor tool calls.
+
+    Some OpenAI-compatible providers reject historical assistant messages when
+    `content` and `tool_calls` would both be empty. Pydantic-ai can preserve such
+    empty responses after interrupted/aborted turns, so we strip them before a
+    future request is sent to the provider.
+    """
+    result: list[ModelMessage] = []
+    for msg in messages:
+        if isinstance(msg, ModelResponse) and not msg.parts:
+            continue
+        result.append(msg)
+    return result
+

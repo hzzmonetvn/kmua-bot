@@ -97,7 +97,7 @@ async def test_handle_zalo_message_user_dm_triggers():
     mock_res.data = "Waku chào bạn nha!"
     mock_agent.run = AsyncMock(return_value=mock_res)
 
-    with patch("waku.zalobot.state.zalo_agent", mock_agent):
+    with patch("kmua.zalobot.state.zalo_agent", mock_agent):
         await handle_zalo_message(
             client=mock_client,
             mid="m2",
@@ -122,7 +122,7 @@ async def test_handle_zalo_message_group_requires_keyword():
     mock_agent.run = AsyncMock()
 
     with (
-        patch("waku.zalobot.state.zalo_agent", mock_agent),
+        patch("kmua.zalobot.state.zalo_agent", mock_agent),
         patch.object(app_config, "zalo_keywords", ["waku"]),
     ):
         # Without keyword in group
@@ -166,7 +166,7 @@ async def test_handle_zalo_message_group_allowlist_blocked():
     mock_agent.run = AsyncMock()
 
     with (
-        patch("waku.zalobot.state.zalo_agent", mock_agent),
+        patch("kmua.zalobot.state.zalo_agent", mock_agent),
         patch.object(app_config, "zalo_keywords", ["waku"]),
         patch.object(app_config, "zalo_group_allowlist", ["allowed_group_1"]),
     ):
@@ -195,7 +195,7 @@ async def test_handle_zalo_message_group_allowlist_allowed():
     mock_agent.run = AsyncMock(return_value=mock_res)
 
     with (
-        patch("waku.zalobot.state.zalo_agent", mock_agent),
+        patch("kmua.zalobot.state.zalo_agent", mock_agent),
         patch.object(app_config, "zalo_keywords", ["waku"]),
         patch.object(app_config, "zalo_group_allowlist", ["allowed_group_1"]),
     ):

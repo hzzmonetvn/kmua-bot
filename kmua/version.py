@@ -47,7 +47,7 @@ def runtime_info() -> dict[str, Any]:
         "sticker_memory": app_config.agent_sticker_memory,
         "sticker_embed_model": app_config.agent_sticker_embed_model,
         "sticker_embed_dimensions": app_config.agent_sticker_embed_dimensions,
-        "health_check_port": app_config.health_check_port,
+        "health_check_port": app_config.webapp_port,
         "discord_token_configured": bool(app_config.discord_token),
         "discord_status": _discord_status(),
     }

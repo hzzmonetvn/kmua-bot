@@ -11,9 +11,11 @@ await-only. The existing `LoopLagMonitor` already reports it when something bloc
 from __future__ import annotations
 
 import asyncio
+from typing import Any, cast
 
 import uvicorn
 
+from kmua.common.utils import spawn
 from kmua.config import _legacy_health_keys_used, app_config
 from kmua.logger import logger
 from kmua.webapp import create_app
@@ -58,10 +60,10 @@ class WebAppServer:
             )
             server = uvicorn.Server(config)
             # This process is not uvicorn's: kurigram's idle() owns the signals.
-            server.install_signal_handlers = False
+            cast(Any, server).install_signal_handlers = False
 
             self._server = server
-            self._task = asyncio.create_task(server.serve(), name="webapp-server")
+            self._task = spawn(server.serve(), name="webapp-server")
             await self._wait_until_started(server)
         except Exception as e:
             logger.opt(exception=e).error("webapp: failed to start HTTP server")

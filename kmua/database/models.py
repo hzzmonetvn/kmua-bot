@@ -29,18 +29,20 @@ class Base(DeclarativeBase):
 
 @dataclass
 class UserConfig:
-    lang: str = "zh-CN"
+    lang: str = "vi-VN"
     affection: int = 0
     coins: int = 144 * 16
+    dm_ai_enabled: bool = False
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "UserConfig":
         if data is None:
             return cls()
         return cls(
-            lang=data.get("lang", "zh-CN"),
+            lang=data.get("lang", "vi-VN"),
             coins=data.get("coins", 144 * 16),
             affection=data.get("affection", 0),
+            dm_ai_enabled=data.get("dm_ai_enabled", False),
         )
 
     def to_dict(self) -> dict:
@@ -52,13 +54,20 @@ class ChatConfig:
     waifu_enabled: bool = True
     delete_events_enabled: bool = False
     unpin_channel_pin_enabled: bool = False
+    message_search_enabled: bool = True
     quote_probability: float = 0.001
     quote_pin_message: bool = True
     title_permissions: dict | None = None
     greeting: str | None = None
     ai_reply: bool = True
+    bot_reply: bool = False
     ai_reply_other_bots_enabled: bool = False
     ai_comment: bool = False
+    agent_group_manage_enabled: bool = True
+    agent_schedule_enabled: bool = True
+    agent_ban_users_enabled: bool = True
+    agent_mute_users_enabled: bool = True
+    agent_automod_enabled: bool = True
     setu_enabled: bool = True
     convert_b23_enabled: bool = True
     parse_links_enabled: bool = True
@@ -70,6 +79,18 @@ class ChatConfig:
     parse_wechat_enabled: bool = True
     rss_agent_summary: bool = False
     rss_agent_broadcast: bool = False
+    discord_enabled: bool = False
+    discord_muted: bool = False
+    discord_allow_r18: bool = False
+    discord_r18_mode: int = 0
+    discord_ai_reply: bool = True
+    discord_auth_status: str = "none"
+    discord_auth_requester_id: int | None = None
+    discord_auth_channel_id: int | None = None
+    discord_auth_requested_at: str | None = None
+    discord_auth_rejection_reason: str | None = None
+    discord_auth_review_messages: list[dict] | None = None
+    custom_agent_prompt: str | None = None
     verify_enabled: bool = False
     verify_strategy: str = "all"
     verify_method: str = "math_easy"
@@ -79,7 +100,7 @@ class ChatConfig:
     verify_questions: list[dict] = field(
         default_factory=list
     )  # [{"question": str, "options": [str], "answers": [str]}]
-    lang: str = "zh-CN"
+    lang: str = "vi-VN"
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "ChatConfig":
@@ -89,11 +110,13 @@ class ChatConfig:
             waifu_enabled=data.get("waifu_enabled", True),
             delete_events_enabled=data.get("delete_events_enabled", False),
             unpin_channel_pin_enabled=data.get("unpin_channel_pin_enabled", False),
+            message_search_enabled=data.get("message_search_enabled", True),
             quote_probability=data.get("quote_probability", 0.001),
             quote_pin_message=data.get("quote_pin_message", False),
             title_permissions=data.get("title_permissions", {}),
             greeting=data.get("greeting", None),
             ai_reply=data.get("ai_reply", True),
+            bot_reply=data.get("bot_reply", False),
             ai_reply_other_bots_enabled=data.get("ai_reply_other_bots_enabled", False),
             setu_enabled=data.get("setu_enabled", True),
             convert_b23_enabled=data.get("convert_b23_enabled", False),
@@ -102,11 +125,35 @@ class ChatConfig:
             parse_sites_enabled=data.get("parse_sites_enabled") or {},
             pick_bottle_enabled=data.get("pick_bottle_enabled", True),
             ai_comment=data.get("ai_comment", False),
+            agent_group_manage_enabled=data.get(
+                "agent_group_manage_enabled",
+                data.get("agent_ban_users_enabled", True)
+                or data.get("agent_mute_users_enabled", True),
+            ),
+            agent_schedule_enabled=data.get("agent_schedule_enabled", True),
+            agent_ban_users_enabled=data.get("agent_ban_users_enabled", True),
+            agent_mute_users_enabled=data.get("agent_mute_users_enabled", True),
+            agent_automod_enabled=data.get("agent_automod_enabled", True),
             group_memory_enabled=data.get("group_memory_enabled", True),
             sticker_memory_enabled=data.get("sticker_memory_enabled", True),
             parse_wechat_enabled=data.get("parse_wechat_enabled", True),
             rss_agent_summary=data.get("rss_agent_summary", False),
             rss_agent_broadcast=data.get("rss_agent_broadcast", False),
+            discord_enabled=data.get("discord_enabled", False),
+            discord_muted=data.get("discord_muted", False),
+            discord_allow_r18=data.get("discord_allow_r18", False),
+            discord_r18_mode=data.get(
+                "discord_r18_mode",
+                2 if data.get("discord_allow_r18", False) else 0,
+            ),
+            discord_ai_reply=data.get("discord_ai_reply", True),
+            discord_auth_status=data.get("discord_auth_status", "none"),
+            discord_auth_requester_id=data.get("discord_auth_requester_id"),
+            discord_auth_channel_id=data.get("discord_auth_channel_id"),
+            discord_auth_requested_at=data.get("discord_auth_requested_at"),
+            discord_auth_rejection_reason=data.get("discord_auth_rejection_reason"),
+            discord_auth_review_messages=data.get("discord_auth_review_messages"),
+            custom_agent_prompt=data.get("custom_agent_prompt", None),
             verify_enabled=data.get("verify_enabled", False),
             verify_strategy=data.get("verify_strategy", "all"),
             verify_method=data.get("verify_method", "math_easy"),
@@ -114,7 +161,7 @@ class ChatConfig:
             verify_timeout_seconds=data.get("verify_timeout_seconds", 120),
             verify_fail_action=data.get("verify_fail_action", "kick"),
             verify_questions=data.get("verify_questions") or [],
-            lang=data.get("lang", "zh-CN"),
+            lang=data.get("lang", "vi-VN"),
         )
 
     def to_dict(self) -> dict:
@@ -145,6 +192,17 @@ class UserChatAssociation(Base):
     )
     is_bot_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     promoted_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+    member_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    member_tag: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    member_is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    member_privileges: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    last_member_sync_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    gay_mode_previous_tag: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    gay_mode_applied: Mapped[bool] = mapped_column(Boolean, default=False)
 
     # Read by the panel's "recent activity" counters, which filter a date window
     # over the whole table.

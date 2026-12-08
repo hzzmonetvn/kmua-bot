@@ -477,7 +477,7 @@ class _AppConfig(pydantic.BaseModel):
     # Embedding model spec: "provider/model". Prefer a real embeddings model here.
     # If unset, sticker memory uses agent_model to generate chat-based vectors.
     # If agent_model cannot produce valid vectors, sticker search is disabled.
-    agent_sticker_embed_model: str | None = None
+    agent_sticker_embed_model: str = "default/text-embedding-3-small"
     agent_sticker_embed_dimensions: int = 1024
     # Description model spec. Falls back to agent_model_multimodal, then agent_model when unset.
     agent_sticker_description_model: str | None = None

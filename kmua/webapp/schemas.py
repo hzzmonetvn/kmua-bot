@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from kmua.enums import VerifyFailAction, VerifyMethod, VerifyTrigger
 from kmua.i18n import i18n
 
 # Keys accepted by /t, matching plugins/title/utils.py exactly. A stricter set
@@ -37,6 +38,9 @@ COINS_MIN = -144 * 16
 COINS_MAX = 10**9
 AFFECTION_MIN = -(10**6)
 AFFECTION_MAX = 10**6
+# Agent credit balances are granted by an operator in tokens, so the ceiling is a
+# trillion: a million calls at a million tokens each is comfortably out of reach.
+AGENT_CREDITS_MAX = 10**12
 
 
 def _valid_locale(value: str) -> str:
@@ -76,6 +80,9 @@ class AuthResponse(ApiModel):
     roles: list[str]
     # Chat id decoded from ?startapp=, for navigation only.
     start_chat_id: int | None = None
+    # The caller's stored panel language. Sent with the token so the first render
+    # is already in the right language, without waiting for the profile request.
+    lang: str = "zh-CN"
 
 
 # ----------------------------------------------------------------------------- me
@@ -154,7 +161,101 @@ class GiftOut(ApiModel):
     created_at: str
 
 
+class GiftCatalogOut(ApiModel):
+    gift_id: str
+    display_name: str
+    description: str
+    comment: str
+    price: int
+
+
+class GiftPurchaseIn(ApiModel):
+    gift_id: str
+
+
+class GiftUseOut(ApiModel):
+    gift: GiftOut
+    detail: str | None = None
+
+
 # -------------------------------------------------------------------------- chats
+
+
+class VerifyQuestionIn(ApiModel):
+    question: str = Field(min_length=1, max_length=200)
+    options: list[str] = Field(min_length=2, max_length=6)
+    answers: list[str] = Field(min_length=1, max_length=6)
+    # 多正确答案的判定模式: all = 全选, any = 任选其一即可
+    select: str = "all"
+
+    @field_validator("select")
+    @classmethod
+    def _check_select(cls, value: str) -> str:
+        if value not in {"all", "any"}:
+            raise ValueError("select must be 'all' or 'any'")
+        return value
+
+    @field_validator("question")
+    @classmethod
+    def _strip_question(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("question must not be blank")
+        return stripped
+
+    @field_validator("options")
+    @classmethod
+    def _normalize_options(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for option in value:
+            stripped = option.strip()
+            if not stripped:
+                continue
+            if stripped in cleaned:
+                continue
+            cleaned.append(stripped)
+        if len(cleaned) < 2:
+            raise ValueError("options must have at least 2 non-blank entries")
+        if any(len(option) > 100 for option in cleaned):
+            raise ValueError("option too long")
+        return cleaned
+
+    @field_validator("answers")
+    @classmethod
+    def _normalize_answers(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for answer in value:
+            stripped = answer.strip()
+            if not stripped:
+                continue
+            if stripped in cleaned:
+                continue
+            cleaned.append(stripped)
+        if not cleaned:
+            raise ValueError("answers must have at least 1 non-blank entry")
+        return cleaned
+
+    @model_validator(mode="after")
+    def _check_answers_in_options(self) -> VerifyQuestionIn:
+        unknown = [a for a in self.answers if a not in self.options]
+        if unknown:
+            raise ValueError(f"answers must be options, got: {unknown}")
+        return self
+
+
+class VerifyQuestionsIn(ApiModel):
+    questions: list[VerifyQuestionIn] = Field(max_length=200)
+
+
+class VerifyQuestionOut(ApiModel):
+    question: str
+    options: list[str]
+    answers: list[str]
+    select: str = "all"  # 旧数据无此字段, 默认全选
+
+
+class VerifyQuestionsOut(ApiModel):
+    questions: list[VerifyQuestionOut]
 
 
 class ChatConfigOut(ApiModel):
@@ -167,20 +268,31 @@ class ChatConfigOut(ApiModel):
     waifu_enabled: bool
     delete_events_enabled: bool
     unpin_channel_pin_enabled: bool
-    message_search_enabled: bool
     quote_probability: float
     quote_pin_message: bool
     title_permissions: dict[str, bool]
     greeting: str | None
     ai_reply: bool
-    bot_reply: bool
     ai_reply_other_bots_enabled: bool
     ai_comment: bool
     setu_enabled: bool
     convert_b23_enabled: bool
+    parse_links_enabled: bool
     parse_artwork_enabled: bool
+    parse_sites_enabled: dict[str, bool] = {}
     pick_bottle_enabled: bool
     group_memory_enabled: bool
+    sticker_memory_enabled: bool
+    parse_wechat_enabled: bool
+    rss_agent_summary: bool
+    rss_agent_broadcast: bool
+    verify_enabled: bool
+    verify_strategy: str
+    verify_method: str
+    verify_max_attempts: int
+    verify_timeout_seconds: int
+    verify_fail_action: str
+    verify_questions: list[VerifyQuestionOut] = []
     lang: str
 
 
@@ -188,25 +300,62 @@ class ChatConfigIn(ApiModel):
     waifu_enabled: bool
     delete_events_enabled: bool
     unpin_channel_pin_enabled: bool
-    message_search_enabled: bool
     quote_probability: float = Field(ge=0.0, le=1.0)
     quote_pin_message: bool
     greeting: str | None = Field(default=None, max_length=1024)
     ai_reply: bool
-    bot_reply: bool = False
     ai_reply_other_bots_enabled: bool
     ai_comment: bool
     setu_enabled: bool
     convert_b23_enabled: bool
+    parse_links_enabled: bool
     parse_artwork_enabled: bool
+    parse_sites_enabled: dict[str, bool] = {}
     pick_bottle_enabled: bool
     group_memory_enabled: bool
+    sticker_memory_enabled: bool
+    parse_wechat_enabled: bool
+    rss_agent_summary: bool
+    rss_agent_broadcast: bool
+    verify_enabled: bool
+    verify_strategy: str
+    verify_method: str
+    verify_max_attempts: int = Field(ge=1, le=10)
+    verify_timeout_seconds: int = Field(ge=30, le=600)
+    verify_fail_action: str
     lang: LocaleStr
 
     @field_validator("lang")
     @classmethod
     def _check_lang(cls, value: str) -> str:
         return _valid_locale(value)
+
+    @field_validator("verify_strategy")
+    @classmethod
+    def _check_verify_strategy(cls, value: str) -> str:
+        if value not in {m.value for m in VerifyTrigger}:
+            raise ValueError(
+                f"unsupported verify strategy, expected one of {[m.value for m in VerifyTrigger]}"
+            )
+        return value
+
+    @field_validator("verify_method")
+    @classmethod
+    def _check_verify_method(cls, value: str) -> str:
+        if value not in {m.value for m in VerifyMethod}:
+            raise ValueError(
+                f"unsupported verify method, expected one of {[m.value for m in VerifyMethod]}"
+            )
+        return value
+
+    @field_validator("verify_fail_action")
+    @classmethod
+    def _check_verify_fail_action(cls, value: str) -> str:
+        if value not in {m.value for m in VerifyFailAction}:
+            raise ValueError(
+                f"unsupported verify fail action, expected one of {[m.value for m in VerifyFailAction]}"
+            )
+        return value
 
     @field_validator("greeting")
     @classmethod
@@ -238,6 +387,7 @@ class ChatDetailOut(ApiModel):
     config: ChatConfigOut
     created_at: str
     can_manage: bool
+    is_blocked: bool
 
 
 class ChatAdminOut(ApiModel):
@@ -257,6 +407,32 @@ class SyncMembersOut(ApiModel):
     checked: int
 
 
+class RssSubscriptionOut(ApiModel):
+    id: int
+    feed_id: int
+    url: str
+    title: str | None
+    paused: bool
+    # None means the subscription follows the global rss_interval.
+    interval_minutes: int | None
+    last_error: str | None
+    last_fetched_at: str
+    created_at: str
+
+
+class RssSubscriptionIn(ApiModel):
+    url: str = Field(min_length=1, max_length=1024)
+
+
+class RssSubscriptionPatch(ApiModel):
+    """A subscription write. Absent fields keep their current value."""
+
+    paused: bool | None = None
+    interval_minutes: int | None = Field(
+        default=None, ge=1, le=1440, description="Minutes; null = global default"
+    )
+
+
 # -------------------------------------------------------------------------- admin
 
 
@@ -267,6 +443,8 @@ class StatsOut(ApiModel):
     associations: int
     bottles: int
     affection: dict[str, Any]
+    runtime: dict[str, Any]
+    dashboard: dict[str, Any]
 
 
 class ConfigSnapshotOut(ApiModel):
@@ -288,6 +466,25 @@ class AdminChatOut(ApiModel):
     username: str | None
     member_count: int
     created_at: str
+    is_blocked: bool
+
+
+class AgentUsageOut(ApiModel):
+    """一个额度账户的当日快照, 单位全部是 token (输入 + 输出)。账户用 `scope` +
+    `scope_id` 标识: "user" 是发言者(用户/频道), "chat" 是会话(群)。
+
+    `credits` 可以为负: 单次 run 的用量是跑完才知道的, 用超的部分记成欠费。
+    """
+
+    scope: str
+    scope_id: int
+    requests_today: int
+    free_used_tokens_today: int
+    free_limit_tokens: int | None  # None = 该账户免费部分不限额; 群账户 0 = 未分配
+    credits: int
+    input_tokens_today: int
+    output_tokens_today: int
+    exempt: bool
 
 
 class AdminUserOut(ApiModel):
@@ -301,6 +498,7 @@ class AdminUserOut(ApiModel):
     is_bot: bool
     is_real_user: bool
     is_bot_global_admin: bool
+    is_blocked: bool
     is_owner: bool
     is_married: bool
     married_waifu_id: int | None
@@ -311,13 +509,16 @@ class AdminUserDetailOut(AdminUserOut):
     chats: list[ChatBriefOut]
     quote_count: int
     gift_count: int
+    # 只有详情端点会填: 列表页没有读这些数据, 用 None 表示"未读", 而不是假装为 0。
+    agent_quota: AgentUsageOut | None = None
 
 
 class AdminUserPatch(ApiModel):
     """Partial user edit. Absent fields are left alone.
 
-    `coins`, `affection` and `is_bot_global_admin` require owner rights; the
-    router reports rejected fields in `skipped` rather than failing the request.
+    `coins`, `affection`, `agent_credits` and `is_bot_global_admin` require owner
+    rights; the router reports rejected fields in `skipped` rather than failing the
+    request.
     """
 
     lang: LocaleStr | None = None
@@ -326,6 +527,7 @@ class AdminUserPatch(ApiModel):
     username: str | None = Field(default=None, max_length=64)
     coins: int | None = Field(default=None, ge=COINS_MIN, le=COINS_MAX)
     affection: int | None = Field(default=None, ge=AFFECTION_MIN, le=AFFECTION_MAX)
+    agent_credits: int | None = Field(default=None, ge=0, le=AGENT_CREDITS_MAX)
     is_bot_global_admin: bool | None = None
     # Only unmarrying is supported: marriages are made in-chat.
     is_married: Literal[False] | None = None
@@ -358,6 +560,138 @@ class JobOut(ApiModel):
     name: str | None
     trigger: str
     next_run_time: str | None
+
+
+# ----------------------------------------------------------------- agent runs
+
+
+class AgentRunOut(ApiModel):
+    """One recorded run, without the heavy text fields.
+
+    The list view never needs the final output or the error text, and either can be
+    tens of kilobytes, so they are only on the detail model.
+    """
+
+    id: int
+    kind: str
+    status: str
+    reject_reason: str | None = None
+    session_id: str | None = None
+    chat_id: int | None = None
+    user_id: int | None = None
+    message_id: int | None = None
+    parent_run_id: int | None = None
+    model_name: str | None = None
+    model_role: str | None = None
+    streaming: bool
+    started_at: str
+    finished_at: str
+    duration_ms: int
+    requests: int
+    tool_calls: int
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    output_kind: str | None = None
+    output_chars: int | None = None
+    error_class: str | None = None
+    event_count: int
+    events_dropped: int
+
+
+class AgentRunEventOut(ApiModel):
+    """One step of a run, without its payload: the timeline only needs the shape."""
+
+    seq: int
+    kind: str
+    name: str | None = None
+    status: str
+    duration_ms: int | None = None
+    payload_chars: int | None = None
+    truncated: bool
+    created_at: str
+
+
+class AgentRunDetailOut(AgentRunOut):
+    output_text: str | None = None
+    error_message: str | None = None
+    events: list[AgentRunEventOut]
+
+
+class AgentRunEventDetailOut(AgentRunEventOut):
+    payload: dict[str, Any] | None = None
+    """The stored payload, verbatim.
+
+    A `model_request` payload is an increment of the conversation, so what a step
+    carries is what that request added; `messages_total` and `messages_prefix_len`
+    in it say how much it came after.
+    """
+
+
+# ----------------------------------------------------------------- chat policy
+
+
+class ChatPolicyFlagsOut(ApiModel):
+    """The operator-controlled flags for one chat.
+
+    One model per flag set rather than a bare dict, so adding a flag is a typed change
+    the frontend sees rather than a key that silently appears.
+    """
+
+    agent_allowed: bool
+    rss_allowed: bool
+    agent_quota_daily_tokens: int
+    agent_quota_exempt: bool
+
+
+class ChatPolicyOut(ApiModel):
+    chat_id: int
+    # None when the bot has never seen the chat, so the panel shows the id alone.
+    chat_title: str | None
+    policy: ChatPolicyFlagsOut
+    updated_by: int | None
+    note: str | None
+    created_at: str
+
+
+class ChatPolicyListOut(ApiModel):
+    """The rows, plus the config flags that decide whether they mean anything.
+
+    `agent_whitelist_mode` is reported alongside the list because the list is inert
+    without it: with the mode off the agent answers everywhere regardless, and the UI
+    has to say so rather than implying these are the only allowed chats.
+    """
+
+    agent_whitelist_mode: bool
+    rss_whitelist_mode: bool
+    items: list[ChatPolicyOut]
+
+
+class ChatPolicyDetailOut(ApiModel):
+    """One chat's policy, plus the mode flags that decide whether it is inert.
+
+    The detail view has the same honesty problem as the list: a flag shown as
+    "on" while its whitelist mode is off would imply it does something. The modes
+    travel with the row so the page can say so in place.
+    """
+
+    agent_whitelist_mode: bool
+    rss_whitelist_mode: bool
+    item: ChatPolicyOut
+    agent_quota: AgentUsageOut
+
+
+class ChatPolicyIn(ApiModel):
+    """A policy write. Absent flags keep their current value."""
+
+    agent_allowed: bool | None = None
+    rss_allowed: bool | None = None
+    note: str | None = Field(default=None, max_length=256)
+    # None = 保持原值。agent_quota_daily_tokens 的 0 表示"该群不分配额度", 与"保持原值"不冲突。
+    agent_quota_daily_tokens: int | None = Field(default=None, ge=0, le=10**12)
+    agent_quota_exempt: bool | None = None
+    agent_credits: int | None = Field(default=None, ge=0, le=AGENT_CREDITS_MAX)
 
 
 class PageOut[T](ApiModel):

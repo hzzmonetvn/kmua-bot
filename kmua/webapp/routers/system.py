@@ -1,6 +1,6 @@
 """Health, readiness and version endpoints.
 
-These replace the standalone aiohttp server that used to live in `waku/health.py`.
+These replace the standalone aiohttp server that used to live in `kmua/health.py`.
 Paths, response bodies and status codes are unchanged so existing container health
 checks keep working, and they stay mounted even when the panel is disabled.
 """
@@ -99,4 +99,6 @@ async def system_info() -> dict[str, object]:
 
 
 def _available_locales() -> list[str]:
-    return ["vi-VN", "en"]
+    from kmua.i18n import i18n
+
+    return i18n.get_available_locales()
