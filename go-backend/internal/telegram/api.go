@@ -22,12 +22,15 @@ type Chat struct {
 }
 
 type Message struct {
-	ID         int64  `json:"message_id"`
-	Chat       Chat   `json:"chat"`
-	From       *User  `json:"from"`
-	SenderChat *Chat  `json:"sender_chat"`
-	Text       string `json:"text"`
-	BusinessID string `json:"business_connection_id"`
+	ID         int64    `json:"message_id"`
+	Chat       Chat     `json:"chat"`
+	From       *User    `json:"from"`
+	SenderChat *Chat    `json:"sender_chat"`
+	Text       string   `json:"text"`
+	BusinessID string   `json:"business_connection_id"`
+	ReplyTo    *Message `json:"reply_to_message"`
+	ThreadID   int64    `json:"message_thread_id"`
+	IsTopic    bool     `json:"is_topic_message"`
 }
 
 type Callback struct {
@@ -125,6 +128,9 @@ func (a *API) Send(ctx context.Context, dest Message, text, stop string) (int64,
 	params := map[string]any{"chat_id": dest.Chat.ID, "text": text}
 	if dest.BusinessID != "" {
 		params["business_connection_id"] = dest.BusinessID
+	}
+	if dest.BusinessID == "" && dest.IsTopic && dest.ThreadID > 0 {
+		params["message_thread_id"] = dest.ThreadID
 	}
 	if dest.ID != 0 {
 		params["reply_parameters"] = map[string]any{"message_id": dest.ID}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -15,12 +16,14 @@ import (
 	"waku-go/internal/config"
 	"waku-go/internal/provider"
 	"waku-go/internal/skills"
+	"waku-go/internal/storage"
 	"waku-go/internal/telegram"
 )
 
 func run() error {
 	settings := flag.String("settings", "settings.toml", "Waku settings to load model configuration from")
 	business := flag.Bool("business", false, "enable replies on test Business connections if enabled in settings")
+	chatPolicy := flag.Bool("chat-policy", false, "read chat switches from test PostgreSQL and enable text triggers")
 	skillFile := flag.String("skills", "data/go-skills.json", "persistent Markdown skill library")
 	handoffFile := flag.String("handoff", "data/go-handoff.json", "persistent memory of opted-in groups")
 	flag.Parse()
@@ -58,12 +61,26 @@ func run() error {
 	if !me.IsBot || me.Username == "" {
 		return errors.New("Telegram did not return a bot identity")
 	}
-	runtime := telegram.NewRuntime(api, provider.Client{Config: cfg}, telegram.Options{
+	opts := telegram.Options{
 		Prompt: cfg.AgentPrompt, Timeout: time.Duration(cfg.AgentRunTimeout) * time.Second,
 		BusinessEnabled: *business && cfg.BusinessChatEnabled, Username: me.Username,
 		Skills: registry, SkillInstallers: append(append([]int64(nil), cfg.Owners...), cfg.SkillInstallers...),
-		Handoff: handoff,
-	})
+		Handoff: handoff, BotID: me.ID,
+	}
+	if *chatPolicy {
+		policy, err := storage.OpenChatPolicy(cfg)
+		if err != nil {
+			return err
+		}
+		defer policy.Close()
+		opts.ChatAllowed = policy.Allowed
+		opts.BusinessEnabled = opts.BusinessEnabled && cfg.AgentEnabled
+		opts.WakeKeywords = slices.DeleteFunc(slices.Clone(cfg.BotKeywords), func(s string) bool { return strings.TrimSpace(s) == "" })
+		if len(opts.WakeKeywords) == 0 {
+			opts.WakeKeywords = []string{cfg.Nickname}
+		}
+	}
+	runtime := telegram.NewRuntime(api, provider.Client{Config: cfg}, opts)
 	compressionDone := make(chan struct{})
 	go func() {
 		defer close(compressionDone)

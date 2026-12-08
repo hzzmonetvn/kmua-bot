@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"waku-go/internal/config"
 	"waku-go/internal/miniauth"
 )
 
@@ -37,6 +38,8 @@ CREATE TABLE user_data (
     is_bot boolean NOT NULL, is_real_user boolean NOT NULL, is_bot_global_admin boolean NOT NULL,
     created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now()
 );
+CREATE TABLE chat_data (id bigint PRIMARY KEY, config json);
+INSERT INTO chat_data VALUES (-10, '{"ai_reply": true}'), (-11, '{"ai_reply": false}'), (-12, '{}'), (-13, '{"ai_reply": null}');
 CREATE TABLE quotes (
     link varchar(256) PRIMARY KEY, user_id bigint NOT NULL, chat_id bigint NOT NULL,
     message_id bigint NOT NULL, text varchar(4096), img varchar(256), created_at timestamptz DEFAULT now()
@@ -50,7 +53,7 @@ CREATE TABLE user_chat_association (user_id bigint);
 CREATE TABLE affection_histogram (bucket integer, cnt bigint);
 INSERT INTO user_data(id,full_name,config,is_married,waifu_mention,is_bot,is_real_user,is_bot_global_admin)
 VALUES (1,'Old','{"lang":"vi-VN","coins":900,"affection":22,"extra":{"keep":true}}',false,true,false,true,true),
-       (2,'Other','{"lang":"ko-KR"}',false,true,false,true,false);
+       (2,'Other','{"lang":"ko-KR","dm_ai_enabled":true}',false,true,false,true,false);
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -105,5 +108,27 @@ VALUES (1,'Old','{"lang":"vi-VN","coins":900,"affection":22,"extra":{"keep":true
 	page, err = s.Quotes(ctx, 1, 1, 10)
 	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].MessageID != 55 {
 		t.Fatalf("owner's quote was not deleted: %+v err=%v", page, err)
+	}
+
+	policy, err := OpenChatPolicy(config.Config{DBURL: dsn, AgentEnabled: true, AgentWhitelistMode: true, AgentWhitelist: []int64{-10, -11, -12, -13, -14, 1, 2, 99}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer policy.Close()
+	for _, tc := range []struct {
+		chat, user       int64
+		private, allowed bool
+	}{
+		{-10, 1, false, true}, {-11, 1, false, false}, {-12, 1, false, true}, {-13, 1, false, false},
+		{-14, 1, false, false}, {-15, 1, false, false}, {1, 1, true, false}, {2, 2, true, true}, {99, 99, true, false},
+		{100, 2, true, false}, // User enabled, but chat is outside the whitelist.
+	} {
+		if allowed, err := policy.Allowed(ctx, tc.chat, tc.user, tc.private); err != nil || allowed != tc.allowed {
+			t.Errorf("chat policy %d: allowed=%v err=%v want=%v", tc.chat, allowed, err, tc.allowed)
+		}
+	}
+	policy.enabled = false
+	if allowed, err := policy.Allowed(ctx, -10, 1, false); err != nil || allowed {
+		t.Error("globally disabled agent accepted a group turn")
 	}
 }

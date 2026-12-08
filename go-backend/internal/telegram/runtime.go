@@ -35,6 +35,9 @@ type Options struct {
 	Timeout         time.Duration
 	BusinessEnabled bool
 	Username        string
+	BotID           int64
+	WakeKeywords    []string
+	ChatAllowed     func(context.Context, int64, int64, bool) (bool, error)
 	Skills          *skills.Registry
 	SkillInstallers []int64
 	Handoff         *Handoff
@@ -117,14 +120,19 @@ func (r *Runtime) Handle(ctx context.Context, update Update) {
 		if r.handleSkill(ctx, *m, text) {
 			return
 		}
-		fields := strings.Fields(text)
-		command, target, tagged := strings.Cut(fields[0], "@")
-		if tagged && (target == "" || !strings.EqualFold(target, r.options.Username)) {
-			return
+		first := strings.Fields(text)[0]
+		command := ""
+		if strings.HasPrefix(first, "/") {
+			var target string
+			var tagged bool
+			command, target, tagged = strings.Cut(first, "@")
+			if tagged && (target == "" || !strings.EqualFold(target, r.options.Username)) {
+				return
+			}
 		}
 		switch command {
 		case "/chat":
-			text = strings.TrimSpace(text[len(fields[0]):])
+			text = strings.TrimSpace(text[len(first):])
 			if text == "" {
 				return
 			}
@@ -145,6 +153,10 @@ func (r *Runtime) Handle(ctx context.Context, update Update) {
 			}
 			r.notice(ctx, *m, reply)
 			return
+		case "":
+			if !r.wakesOnText(m, text) {
+				return
+			}
 		default:
 			return
 		}
@@ -222,7 +234,11 @@ func (r *Runtime) allowedBusiness(ctx context.Context, m Message) bool {
 }
 
 func (r *Runtime) run(ctx context.Context, m Message, job *turn, messages []provider.Message, promptCount int) {
-	if m.BusinessID != "" && !r.allowedBusiness(ctx, m) {
+	if m.BusinessID != "" {
+		if !r.allowedBusiness(ctx, m) {
+			return
+		}
+	} else if !r.allowedChat(ctx, m) {
 		return
 	}
 	var statusID int64

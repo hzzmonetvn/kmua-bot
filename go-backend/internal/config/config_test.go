@@ -31,8 +31,15 @@ url = "https://example.invalid/v1"
 		t.Fatal("legacy settings, dev overlay or environment override did not load")
 	}
 	t.Setenv("WAKU_OWNERS", "[101, 202]")
+	t.Setenv("WAKU_AGENT", "true")
+	t.Setenv("WAKU_AGENT_WHITELIST_MODE", "true")
+	t.Setenv("WAKU_AGENT_WHITELIST", "[-100123]")
+	t.Setenv("WAKU_BOT_KEYWORDS", `["sv29"]`)
 	cfg, err = Load(path)
 	if err != nil || len(cfg.Owners) != 2 || cfg.Owners[1] != 202 {
 		t.Fatalf("owners environment override failed: %v", err)
+	}
+	if !cfg.AgentEnabled || !cfg.AgentWhitelistMode || len(cfg.AgentWhitelist) != 1 || cfg.AgentWhitelist[0] != -100123 || len(cfg.BotKeywords) != 1 || cfg.BotKeywords[0] != "sv29" {
+		t.Fatal("chat policy environment overrides did not load")
 	}
 }

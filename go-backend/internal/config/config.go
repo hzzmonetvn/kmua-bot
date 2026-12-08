@@ -36,6 +36,11 @@ type Config struct {
 	BusinessChatEnabled bool                `toml:"business_chat_enabled"`
 	SkillInstallers     []int64             `toml:"agent_skill_installers"`
 	HandoffChats        []int64             `toml:"agent_handoff_chats"`
+	AgentEnabled        bool                `toml:"agent"`
+	BotKeywords         []string            `toml:"bot_keywords"`
+	Nickname            string              `toml:"nickname"`
+	AgentWhitelistMode  bool                `toml:"agent_whitelist_mode"`
+	AgentWhitelist      []int64             `toml:"agent_whitelist"`
 }
 
 // Load uses the deployment order: settings, the optional dev overlay in
@@ -46,6 +51,7 @@ func Load(path string) (Config, error) {
 		StickerDBPath:     "data/sticker_vec.db",
 		AgentModel:        "default/gpt-4.1",
 		AgentRunTimeout:   180,
+		Nickname:          "waku",
 		WebAppJWTTTL:      21600,
 		WebAppInitDataTTL: 300,
 	}
@@ -63,6 +69,7 @@ func Load(path string) (Config, error) {
 		"AGENT_STICKER_DB_PATH": &cfg.StickerDBPath,
 		"AGENT_MODEL":           &cfg.AgentModel, "AGENT_MODEL_MULTIMODAL": &cfg.MultimodalModel,
 		"WEBAPP_JWT_SECRET": &cfg.WebAppJWTSecret, "AGENT_PROMPT": &cfg.AgentPrompt,
+		"NICKNAME": &cfg.Nickname,
 	} {
 		if value, ok := os.LookupEnv("WAKU_" + key); ok {
 			*field = value
@@ -76,6 +83,8 @@ func Load(path string) (Config, error) {
 		cfg.Owners = value.Owners
 	}
 	for key, field := range map[string]*bool{
+		"WAKU_AGENT":                 &cfg.AgentEnabled,
+		"WAKU_AGENT_WHITELIST_MODE":  &cfg.AgentWhitelistMode,
 		"WAKU_AGENT_STICKER_MEMORY":  &cfg.StickerMemory,
 		"WAKU_BUSINESS_CHAT_ENABLED": &cfg.BusinessChatEnabled,
 	} {
@@ -99,6 +108,20 @@ func Load(path string) (Config, error) {
 			}
 			*field = value
 		}
+	}
+	if raw, ok := os.LookupEnv("WAKU_AGENT_WHITELIST"); ok {
+		var value struct{ IDs []int64 }
+		if err := toml.Unmarshal([]byte("IDs = "+raw), &value); err != nil {
+			return Config{}, errors.New("WAKU_AGENT_WHITELIST must be a TOML array of integers")
+		}
+		cfg.AgentWhitelist = value.IDs
+	}
+	if raw, ok := os.LookupEnv("WAKU_BOT_KEYWORDS"); ok {
+		var value struct{ Keywords []string }
+		if err := toml.Unmarshal([]byte("Keywords = "+raw), &value); err != nil {
+			return Config{}, errors.New("WAKU_BOT_KEYWORDS must be a TOML array of strings")
+		}
+		cfg.BotKeywords = value.Keywords
 	}
 	if cfg.Providers == nil {
 		cfg.Providers = map[string]Provider{"default": {}}
