@@ -332,7 +332,7 @@ export WAKU_BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 WEBAPP_CHANGED=false
 WEBAPP_DEPS_CHANGED=false
 if [[ -n "$CHANGED_FILES" ]]; then
-  if has_changed '^(webapp/|waku/webapp/|waku/plugins/panel\.py|waku/plugins/start\.py)$'; then
+  if has_changed '^(webapp/|kmua/webapp/|kmua/plugins/panel\.py|kmua/plugins/start\.py)$'; then
     WEBAPP_CHANGED=true
   fi
   if has_changed '^(webapp/package\.json|webapp/pnpm-lock\.yaml|webapp/pnpm-workspace\.yaml)$'; then

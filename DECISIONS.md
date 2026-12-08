@@ -84,16 +84,34 @@ upstream just deleted.
 
 ## Known remaining gaps (not silently dropped)
 
-The merge also lost deployment features that are **not** yet restored. They are
-tracked here so they are not mistaken for done:
+The merge also lost deployment features. Status after the two restoration
+commits:
 
-| Lost | Size | Impact |
+| Lost | Size | Status |
 | --- | --- | --- |
-| Group moderation tools (`tools/block.py`) | 1395 lines, 47 tools | ban/kick/mute/promote/tag/lock, self-moderation guards. The restored `agent_group_manage_enabled` toggle currently has no consumer. |
-| Progress notices + Stop button (`status.py`, `tool_status.py`) | 241 lines | The "đang khởi tạo VM / đang chạy lệnh / nút dừng" feature requested earlier. |
-| Deploy-only agent tools `mcp.py`, `media.py`, `send.py`, `code_awareness.py` | 4 modules | MCP, media, send, code-awareness tools. |
-| `runner` helpers `_TurnTrace`, effort overrides | ~120 lines | Detailed timeout diagnostics and `/effort`. |
-| Member snapshot / gay-mode DB helpers in `association.py` | 13 functions | Columns exist, helpers do not. |
+| Group moderation tools (`tools/block.py`) | 27 tools | **Restored.** All 27 registered on the agent (50 tools total), behind `prepare_group_moderation_tools` (group chat + `agent_group_manage_enabled`). Deployment guards kept: bot-admin/owner protection, self-action aliases, admin-or-bot-admin requirement. |
+| Progress notices + Stop button (`status.py`, `tool_status.py`) | 241 lines | **Restored.** One throttled status message per turn with a stop button; the turn runs as its own task so the button cancels exactly that turn. `StatusReportingToolset` wraps the agent's `FunctionToolset`, so every tool reports without knowing about it. |
+| Member snapshot / gay-mode DB helpers in `association.py` | 13 functions | **Restored**, plus `list_known_telegram_groups` / `get_chat_bot_admins` that the deploy-only `group_info` plugin and the panel's chats router already called (both were raising `AttributeError` before this). |
+| Deploy-only agent tools `mcp.py`, `media.py`, `send.py`, `code_awareness.py` | 4 modules | **Not restored.** These were never merged in (they were deleted from the working tree during the merge and their tests were removed). |
+| `runner` helpers `_TurnTrace`, effort overrides | ~120 lines | **Not restored.** Upstream's `trace` module and quota accounting replace the deploy diagnostics; `/effort` has no consumer yet. |
+
+### Decisions on the restored pieces
+
+- **Moderation gate goes through `prepare`, not per-tool checks.** Deploy
+  checked `agent_group_manage_enabled` inside every function. Upstream's tool
+  registry already has a `prepare` hook; using it keeps the check in one place
+  and removes tools from the model's list entirely when disabled, instead of
+  letting the model call them and fail.
+- **Deploy's ported `block_user` is the superset.** The merged tree kept
+  upstream's 89-line `block.py` (block/immune only). The deployment version adds
+  the bot-admin/owner guard and the self-target aliases; it was ported whole
+  rather than merged line-by-line because the shared functions were identical.
+- **Progress integration is inside `run_agent`, not a new code path.**
+  `_run_agent_impl` stays upstream's; the turn is wrapped in
+  `asyncio.create_task` so the stop button can cancel it, and the
+  `CancelledError` branch only swallows the cancellation when the button
+  requested it — a shutdown or supervisor cancel still propagates.
+
 
 ## Verification performed
 

@@ -24,7 +24,7 @@ services:
     volumes:
       - ./data:/waku/data:Z
       - ./logs:/waku/logs:Z
-      - ./waku:/waku/waku:Z
+      - ./kmua:/waku/kmua:Z
       - ./settings.toml:/waku/settings.toml:Z
       - ./pyproject.toml:/waku/pyproject.toml:Z
       - ./uv.lock:/waku/uv.lock:Z
