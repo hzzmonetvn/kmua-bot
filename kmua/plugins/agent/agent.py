@@ -452,6 +452,7 @@ if app_config.agent and app_config.agent_model:
         user_id: int,
         chat_id: int,
         user_prompt: str,
+        caller: pyrogram.types.User | None = None,
     ) -> None:
         """Start a new agent run to handle an ask_user answer (button click)."""
         if not app_config.agent or agent is None or not is_chat_allowed(chat_id):
@@ -529,6 +530,7 @@ if app_config.agent and app_config.agent_model:
                         instructions=instructions,
                         powermemory=powermemory,
                         history=history,
+                        callback_user=caller,
                     ),
                     multimodal_model=multimodal_model,
                     model=model,

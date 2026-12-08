@@ -191,6 +191,7 @@ async def _on_ask_answer(client: Client, callback_query: CallbackQuery) -> None:
         user_id=expected_user_id,
         chat_id=expected_chat_id,
         user_prompt=answer_prompt,
+        caller=callback_query.from_user,
     )
 
 

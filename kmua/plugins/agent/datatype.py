@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import ModelMessage
 from pyrogram.client import Client as PyrogramClient
 from pyrogram.enums import ChatType
-from pyrogram.types import Message
+from pyrogram.types import Message, User
 
 from kmua.common.utils import GROUP_CHAT_TYPES
 
@@ -164,6 +164,9 @@ class ContextDeps:
     history: list[ModelMessage] = field(default_factory=list)
     tools_called_this_turn: set[str] = field(default_factory=set)
     guest_replied: bool = False
+    # The real user behind an ask-user button click. The callback's own message
+    # is the bot's, so ownership must be proven from the clicker instead.
+    callback_user: User | None = None
     # One editable "what the bot is doing" message per turn, so a slow tool
     # reads as progress instead of a hang.
     status_message_id: int | None = None
