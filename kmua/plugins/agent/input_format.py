@@ -132,11 +132,10 @@ _MEDIA_TYPE_NAMES = {
 }
 
 
-# Dice/animated emoji. Only the numeric die is a number a user reads; the other
-# faces are animation outcomes whose value is an internal frame index, so
-# printing "rolled 3" for basketball would be plain wrong (a shot either goes in
-# or it does not). Basketball/football/darts/bowling report the value they had
-# at send time; the face on screen is what a human judges.
+# Dice/animated emoji. Telegram defines only the value ranges; the outcome meanings
+# below come from python-telegram-bot's documented observations, which that project
+# itself marks as undocumented and subject to change. Treat them as best-effort,
+# never as guaranteed.
 _DICE_LABELS: dict[str, str] = {
     "🎲": "dice",
     "🎯": "darts",
@@ -147,27 +146,63 @@ _DICE_LABELS: dict[str, str] = {
     "🧠": "brain",
 }
 
+# value -> outcome, per emoji. Only the values with a documented meaning appear;
+# anything else is reported as "unclear" rather than guessed.
+# Verified against python-telegram-bot's documented observations, which carry an
+# explicit warning that Telegram does not define these and may change them. If
+# the bot starts reporting "unclear" for values that used to resolve, this table
+# is what to re-check.
+_DICE_OUTCOMES: dict[str, dict[int, str]] = {
+    "🏀": {4: "scored", 5: "scored", 1: "missed", 2: "missed", 3: "missed"},
+    "⚽": {4: "goal", 5: "goal", 1: "missed", 2: "missed", 3: "missed"},
+    "🎯": {6: "bullseye", 1: "missed the board"},
+    "🎳": {6: "strike — all pins down", 1: "gutter — no pins down"},
+}
+
+# Slot reel symbols: the first reels cycle bar/grape/lemon/seven, the second
+# change every 4 and the third every 16 (python-telegram-bot's enumeration).
+_SLOT_SYMBOLS = ("bar", "grape", "lemon", "seven")
+
+
+def _slot_symbols(value: int) -> tuple[str, str, str] | None:
+    if not 1 <= value <= 64:
+        return None
+    index = value - 1
+    return (
+        _SLOT_SYMBOLS[index % 4],
+        _SLOT_SYMBOLS[(index // 4) % 4],
+        _SLOT_SYMBOLS[(index // 16) % 4],
+    )
+
 
 def _dice_text(dice: Any) -> str:
     """Readable outcome of a dice message.
 
-    The numeric die carries a real result. Animated faces (basketball, football,
-    darts, bowling) encode a frame index in `value`, not a score, so only the
-    face is reported and the model is told not to invent a number.
+    The numeric die is a real result. Animated faces report the outcome only for
+    the values with a documented meaning; every other value is reported as
+    unclear so the model never invents a score.
     """
     emoji = getattr(dice, "emoji", None) or "🎲"
     value = getattr(dice, "value", None)
     label = _DICE_LABELS.get(emoji, f"animated emoji {emoji}")
-    if emoji == "🎰":
-        if value is None:
-            return "[slot machine spun]"
-        return f"[slot machine spun, jackpot reel landed]" if value == 64 else "[slot machine spun, no jackpot]"
     if emoji in ("🎲", "🧠"):
         return f"[{label} rolled {value}]" if value is not None else f"[{label} rolled]"
-    # Animated sports faces: the outcome is visual, value is not a score.
+    if emoji == "🎰":
+        if not isinstance(value, int):
+            return "[slot machine spun]"
+        symbols = _slot_symbols(value)
+        if symbols is None:
+            return f"[slot machine spun, value={value}]"
+        reels = ", ".join(symbols)
+        if len(set(symbols)) == 1:
+            return f"[slot machine spun: {reels} — all three match ({symbols[0]})]"
+        return f"[slot machine spun: {reels}]"
+    outcome = _DICE_OUTCOMES.get(emoji, {}).get(value) if isinstance(value, int) else None
+    if outcome:
+        return f"[{label}: {outcome}]"
     return (
-        f"[{label} animation sent — the outcome is visual; "
-        "do not state a score or say whether it went in]"
+        f"[{label}: outcome unclear from the value Telegram reports — "
+        "do not guess whether it went in]"
     )
 
 

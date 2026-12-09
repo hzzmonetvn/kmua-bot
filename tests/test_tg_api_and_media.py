@@ -224,23 +224,44 @@ def test_numeric_die_reports_its_face():
     assert input_format._dice_text(SimpleNamespace(emoji="🎲", value=4)) == "[dice rolled 4]"
 
 
-def test_sports_faces_never_claim_a_score():
-    """A basketball's value is a frame index, not points; saying "3" would be wrong."""
+def test_basketball_and_football_report_the_documented_outcome():
+    """PTB documents 4-5 as a score and 1-3 as a miss; those are exact."""
     from types import SimpleNamespace
 
-    for emoji in ("🏀", "⚽", "🎯", "🎳"):
-        text = input_format._dice_text(SimpleNamespace(emoji=emoji, value=3))
-        assert "do not state a score" in text
-        assert "rolled 3" not in text
+    for value in (4, 5):
+        text = input_format._dice_text(SimpleNamespace(emoji="🏀", value=value))
+        assert "scored" in text, text
+        text = input_format._dice_text(SimpleNamespace(emoji="⚽", value=value))
+        assert "goal" in text, text
+    for value in (1, 2, 3):
+        assert "missed" in input_format._dice_text(
+            SimpleNamespace(emoji="🏀", value=value))
 
 
-def test_slot_reports_jackpot_without_the_raw_reel_number():
+def test_darts_and_bowling_only_claim_their_endpoints():
     from types import SimpleNamespace
 
-    assert "jackpot reel landed" in input_format._dice_text(
+    assert "bullseye" in input_format._dice_text(SimpleNamespace(emoji="🎯", value=6))
+    assert "missed the board" in input_format._dice_text(
+        SimpleNamespace(emoji="🎯", value=1))
+    # The middle values have no documented meaning and must not be guessed.
+    for value in (2, 3, 4, 5):
+        text = input_format._dice_text(SimpleNamespace(emoji="🎯", value=value))
+        assert "unclear" in text and "do not guess" in text
+    assert "strike" in input_format._dice_text(SimpleNamespace(emoji="🎳", value=6))
+    assert "gutter" in input_format._dice_text(SimpleNamespace(emoji="🎳", value=1))
+
+
+def test_slot_maps_value_to_three_reels():
+    from types import SimpleNamespace
+
+    assert "bar, bar, bar" in input_format._dice_text(
+        SimpleNamespace(emoji="🎰", value=1))
+    assert "seven, seven, seven" in input_format._dice_text(
         SimpleNamespace(emoji="🎰", value=64))
-    assert "no jackpot" in input_format._dice_text(
-        SimpleNamespace(emoji="🎰", value=29))
+    # Distinct reels must not be reported as a match.
+    text = input_format._dice_text(SimpleNamespace(emoji="🎰", value=30))
+    assert "all three match" not in text
 
 
 def test_dice_is_text_only_not_unprocessed():
