@@ -4,7 +4,7 @@ from pyrogram.client import Client
 
 from kmua.common.memory_store import memttlcache
 from kmua.common.utils import is_explicit_reply
-from kmua.config import app_config
+from kmua.config import app_config, wake_names
 
 _BOTTLE_MSG_PREFIX = "bottle_msg:"
 _REPLY_INTENT_PREFIX = "bottle_reply_intent:"
@@ -46,7 +46,7 @@ async def mention_me_filter_func(
     text = message.text or message.caption or ""
     if not text:
         return False
-    if app_config.nickname and app_config.nickname in text:
+    if any(name in text for name in wake_names()):
         return True
     if not client.me:
         return False

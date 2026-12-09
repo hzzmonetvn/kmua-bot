@@ -8,7 +8,7 @@ from pyrogram.client import Client
 from kmua import database, i18n, resources
 from kmua.common.memory_store import memttlcache
 from kmua.common.utils import is_explicit_reply
-from kmua.config import app_config
+from kmua.config import app_config, wake_names
 from kmua.database.models import ChatConfig
 from kmua.services import manyacg
 
@@ -17,9 +17,7 @@ def _bot_wake_keywords() -> list[str]:
     keywords = [keyword.casefold() for keyword in app_config.bot_keywords if keyword.strip()]
     if keywords:
         return keywords
-    if app_config.nickname:
-        return [app_config.nickname.casefold()]
-    return []
+    return [name.casefold() for name in wake_names()]
 
 _BOTTLE_MSG_PREFIX = "bottle_msg:"
 _REPLY_INTENT_PREFIX = "bottle_reply_intent:"

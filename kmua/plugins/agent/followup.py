@@ -8,7 +8,7 @@ from pyrogram.client import Client as PyrogramClient
 from kmua import common, database, enums
 from kmua.common.memory_store import memttlcache
 from kmua.common.utils import GROUP_CHAT_TYPES, is_explicit_reply
-from kmua.config import app_config
+from kmua.config import app_config, wake_names
 from kmua.logger import logger
 from kmua.plugins.agent import datatype, jev, provider, quota, state, trace
 from kmua.plugins.agent.prompt import build_ctx_info, get_input_prompt
@@ -129,7 +129,7 @@ async def _follow_up_filter_func(
         text = (message.text or message.caption or "").strip()
         if not text:
             return False
-        if app_config.nickname and app_config.nickname in text:
+        if any(name in text for name in wake_names()):
             return False
         if not state.enqueue_interjection(chat.id, user.id, text):
             logger.warning(

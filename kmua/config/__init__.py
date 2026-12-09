@@ -91,8 +91,7 @@ class _AppConfig(pydantic.BaseModel):
     lang: str = "vi-VN"
     fans_channel: str | int | None = None  # username or chat_id
     nickname: str = "waku"
-    bot_keywords: list[str] = []
-    # Allow connected Telegram Business accounts to use the configured chat model.
+    bot_keywords: list[str] = []    # Allow connected Telegram Business accounts to use the configured chat model.
     business_chat_enabled: bool = False
 
     # health check server for container monitoring
@@ -767,6 +766,18 @@ def _apply_legacy_health_aliases(
         "settings.dev.toml",
     ],
 app_config = _get_typed_config(_AppConfig)
+
+
+def wake_names() -> list[str]:
+    """Names that address the bot in chat, in the order they are configured.
+
+    ``nickname`` holds one name historically; a comma-separated value lets a
+    deployment answer to several (a rename leaves old names working).
+    """
+    raw = app_config.nickname or ""
+    names = [part.strip() for part in raw.split(",")]
+    return [name for name in names if name]
+
 _legacy_health_keys_used = _apply_legacy_health_aliases(app_config)
 
 if app_config.agent and app_config.agent_powermem_config_path:
