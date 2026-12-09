@@ -13,7 +13,7 @@ from kmua.config import app_config
 from kmua.logger import logger
 from kmua.services import image_gen
 
-from .. import datatype, state
+from .. import datatype, state, turn_tokens
 
 
 async def _download_with_timeout(
@@ -138,6 +138,7 @@ async def _generate_image(
                 message=f"Image was generated but could not be sent: {e.__class__.__name__}",
             )
         )
+    turn_tokens.mark_content_sent()
     return ToolReturn(
         return_value="Image generated successfully.",
         content=[
@@ -267,6 +268,7 @@ async def _edit_image(
                 message=f"Image was edited but could not be sent: {e.__class__.__name__}",
             )
         )
+    turn_tokens.mark_content_sent()
     if sent and sent.photo:
         await memttlcache.set(
             state.last_edited_image_key(ctx.deps.chat_id, ctx.deps.user_id),

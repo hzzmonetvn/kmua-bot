@@ -9,6 +9,7 @@ from pydantic_ai import (
     UserContent,
 )
 from pydantic_ai.messages import ModelMessage
+from pydantic_ai.usage import RunUsage
 from pyrogram.client import Client as PyrogramClient
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -17,7 +18,16 @@ from kmua.common.utils import GROUP_CHAT_TYPES
 from kmua.config import app_config
 from kmua.i18n import i18n
 from kmua.logger import logger
-from kmua.plugins.agent import datatype, provider, quota, safety, state, status, trace
+from kmua.plugins.agent import (
+    datatype,
+    provider,
+    quota,
+    safety,
+    state,
+    status,
+    trace,
+    turn_tokens,
+)
 from kmua.plugins.agent.cache_stats import log_run_cache_stats
 from kmua.plugins.agent.datatype import AskUserOutput, EndTurn
 from kmua.plugins.agent.output import TypingKeepAlive, reply_output
@@ -166,6 +176,7 @@ async def run_agent(
     additional_instructions: str | None = None,
     typing_keepalive: TypingKeepAlive | None = None,
     coverage_meta: state.PromptCoverage | None = None,
+    initial_usage: RunUsage | None = None,
 ) -> None:
     """Run the agent with an overall wall-clock timeout guard.
 
@@ -221,8 +232,9 @@ async def run_agent(
         )
 
         async def execute_turn() -> None:
-            await status.show_turn_start(deps)
-            await coro
+            with turn_tokens.collect(initial_usage):
+                await status.show_turn_start(deps)
+                await coro
 
         # The turn runs as its own task so the stop button can cancel exactly
         # this turn, and so cleanup still runs when the caller cancels us.
@@ -425,9 +437,25 @@ async def _run_agent_impl(
                     logger.debug(
                         f"Agent returned {type(output).__name__} for user {user_id}"
                     )
-                elif isinstance(output, str) and output and output not in replied_texts:
-                    await reply_output(client, message, output)
-                    full_output_parts.append(output)
+                final_text = (
+                    output.strip()
+                    if isinstance(output, str)
+                    and "final_result" not in output
+                    and output not in replied_texts
+                    else ""
+                )
+                if final_text:
+                    await reply_output(
+                        client,
+                        message,
+                        f"{final_text}\n\n{turn_tokens.footer(agent_run.usage)}",
+                    )
+                    full_output_parts.append(final_text)
+                elif full_output_parts or turn_tokens.content_was_sent() or isinstance(
+                    output, AskUserOutput
+                ):
+                    # Side messages have already gone out; send only the total.
+                    await message.reply_text(turn_tokens.footer(agent_run.usage))
                 # 结算排在收尾动作之前: 收尾失败不该让这次调用免费。
                 await quota.settle(subject, agent_run.usage)
                 trace.mark_trace(

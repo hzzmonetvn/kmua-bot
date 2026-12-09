@@ -11,6 +11,7 @@ from kmua.common.memory_store import memttlcache
 from kmua.config import app_config
 from kmua.logger import logger
 from kmua.plugins.agent.output import StreamingOutput, reply_output
+from kmua.plugins.agent.turn_tokens import footer
 
 
 _chat_locks: weakref.WeakValueDictionary[tuple[str, int], asyncio.Lock] = (
@@ -114,7 +115,7 @@ async def _reply_to_business_message(client: Client, message: Message) -> None:
                         await streaming_output.abort()
                         return
                     if answer:
-                        streaming_output.current_text = answer
+                        streaming_output.current_text = f"{answer}\n\n{footer(result.usage)}"
                         await streaming_output.finalize()
                     else:
                         await streaming_output.abort()
@@ -125,7 +126,7 @@ async def _reply_to_business_message(client: Client, message: Message) -> None:
                     answer = result.output.strip()
                     if not answer or not app_config.business_chat_enabled:
                         return
-                    await reply_output(client, message, answer)
+                    await reply_output(client, message, f"{answer}\n\n{footer(result.usage)}")
                     next_history = result.all_messages()[-_HISTORY_LIMIT:]
                 if not answer or not app_config.business_chat_enabled:
                     return

@@ -64,10 +64,12 @@ agent = true
 agent_model = "cx/codex-auto-review" # Model chat chính của bot.
 agent_model_multimodal = "cx/gpt-6-luna" # Model phụ để AI đọc ảnh/sticker; bỏ trống thì dùng agent_model.
 agent_messages_threshold = 20
-# Giới hạn trên mỗi lượt: số request tới model, lần gọi công cụ và tổng token.
+# Giới hạn trên mỗi lượt: số request tới model và lần gọi công cụ.
 agent_request_limit = 12
 agent_tool_calls_limit = 20
-agent_total_tokens_limit = 120000
+# 0 không chặn theo token; vẫn ghi thống kê cho mỗi lượt.
+agent_usage_total_tokens_limit = 0
+agent_quota_free_daily_tokens = 0
 agent_user_cooldown_seconds = 3
 # 0 bỏ deadline cho mọi lượt Telegram, kể cả Telegram Business.
 agent_run_timeout = 180

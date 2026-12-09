@@ -153,3 +153,15 @@ old image and recreates the container; the old source tree is still in git at
 - Rejected switching embedding models in place: identical vector dimensions
   do not guarantee compatible embeddings. The keyword fallback is less
   flexible than semantic search but does not need credentials or a rebuild.
+
+## Turn token footer and quotas
+
+- Show one provider-reported input/output total under the final reply. Add
+  separately tracked synchronous calls to the main run usage, but do not add
+  compaction twice: it already shares the main usage object. If only a sticker,
+  photo, or prompt with buttons was sent, put the total in a separate reply.
+- Default to quota-free operation, including group-only senders. Keep recording
+  usage without charging when quotas are disabled. Request/tool safety settings,
+  history compaction, and provider limits are independent and remain unchanged.
+- Rejected estimating tokens from reply length or using daily totals: neither
+  can represent the cost of this particular turn, including its retries.

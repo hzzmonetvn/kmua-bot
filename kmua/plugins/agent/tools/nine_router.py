@@ -18,11 +18,12 @@ from typing import Any
 
 import aiohttp
 from pydantic_ai import ModelRetry, RunContext
+from pydantic_ai.usage import RunUsage
 
 from kmua.config import app_config
 from kmua.logger import logger
 
-from .. import datatype
+from .. import datatype, turn_tokens
 
 _MAX_RESPONSE_CHARS = 4000
 _MODEL_KINDS = {"chat", "image", "tts", "stt", "embedding", "web", "image-to-text"}
@@ -178,6 +179,12 @@ async def nine_router_chat(
         choice = (data.get("choices") or [{}])[0]
         content = (choice.get("message") or {}).get("content") or ""
         usage = data.get("usage") or {}
+        turn_tokens.record(
+            RunUsage(
+                input_tokens=int(usage.get("prompt_tokens") or 0),
+                output_tokens=int(usage.get("completion_tokens") or 0),
+            )
+        )
     except Exception as e:
         return f"Không đọc được JSON completion.\n{_owner_error(e)}\n{_truncate(body)}"
     return (

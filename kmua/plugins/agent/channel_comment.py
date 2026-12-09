@@ -19,7 +19,7 @@ from kmua.plugins.agent.output import TypingKeepAlive, reply_output
 from kmua.plugins.agent.prompt import get_input_prompt
 from kmua.plugins.agent.runner import get_chat_prompt_override
 
-from . import datatype, provider, quota, tools, trace
+from . import datatype, provider, quota, tools, trace, turn_tokens
 from .agent import multimodal_model, powermemory, struct_model
 from .whitelist import is_chat_allowed
 
@@ -239,7 +239,9 @@ async def comment_channel_message(client: Client, message: pyrogram.types.Messag
             )
             if output.comment:
                 try:
-                    await reply_output(client, message, output.comment)
+                    await reply_output(
+                        client, message, f"{output.comment}\n\n{turn_tokens.footer(result.usage)}"
+                    )
                 except Exception as e:
                     logger.error(
                         f"Channel comment reply failed: {e.__class__.__name__} - {e}"

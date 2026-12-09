@@ -3,9 +3,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic_ai.usage import RunUsage
 
 from kmua.config import app_config
-from kmua.plugins.agent import quota, runner
+from kmua.plugins.agent import quota, runner, turn_tokens
 
 
 def _tool_node(text="Checking...", tool_name="lookup"):
@@ -20,24 +21,34 @@ def _tool_node(text="Checking...", tool_name="lookup"):
 
 
 @pytest.mark.asyncio
-async def test_nonstream_sends_final_reply_once_after_tools(monkeypatch):
-    """Tool-call text is never sent as a reply; the final output goes out once."""
+@pytest.mark.parametrize("mode", ["final", "duplicate", "tool_only", "silent"])
+async def test_nonstream_reports_turn_total_once(monkeypatch, mode):
     tool_node = _tool_node()
     end_node = SimpleNamespace()
     reply = AsyncMock()
 
     class FakeRun:
-        result = SimpleNamespace(output="Complete answer")
-        usage = None
+        usage = RunUsage(input_tokens=1050, output_tokens=65, requests=2)
 
         async def next(self, node):
+            turn_tokens.record(RunUsage(input_tokens=100, output_tokens=15))
+            if mode == "tool_only":
+                turn_tokens.mark_content_sent()
             return end_node
 
         def all_messages(self):
             return []
 
     agent_run = FakeRun()
-    agent_run.next_node = tool_node
+    agent_run.next_node = end_node if mode == "silent" else tool_node
+    if mode == "tool_only":
+        tool_node.model_response.parts = tool_node.model_response.parts[1:]
+    agent_run.result = SimpleNamespace(output={
+        "final": "Complete answer",
+        "duplicate": "Checking...",
+        "tool_only": runner.EndTurn(reason="Tool already sent content"),
+        "silent": runner.EndTurn(reason="No reply needed"),
+    }[mode])
 
     @asynccontextmanager
     async def fake_iter(agi, **_):
@@ -63,26 +74,33 @@ async def test_nonstream_sends_final_reply_once_after_tools(monkeypatch):
     )
 
     client = MagicMock()
-    message = SimpleNamespace(chat=None)
-    await runner._run_agent_impl(
-        MagicMock(),
-        client,
-        message,
-        123,
-        -100123,
-        ["hello"],
-        [],
-        SimpleNamespace(is_guest_mode=False),
-        None,
-        MagicMock(model_name="model"),
-        "vi-VN",
-        quota.Subject(user_id=123, chat_id=-100123, in_group=True),
-    )
+    message = SimpleNamespace(chat=None, reply_text=AsyncMock())
+    with turn_tokens.collect(RunUsage(input_tokens=50, output_tokens=10)):
+        await runner._run_agent_impl(
+            MagicMock(),
+            client,
+            message,
+            123,
+            -100123,
+            ["hello"],
+            [],
+            SimpleNamespace(is_guest_mode=False),
+            None,
+            MagicMock(model_name="model"),
+            "vi-VN",
+            quota.Subject(user_id=123, chat_id=-100123, in_group=True),
+        )
 
-    # Tool-node text is delivered when the block completes; the final output is
-    # delivered once more after it. Nothing is duplicated and nothing is lost.
-    assert reply.await_count == 2
-    assert [c.args[2] for c in reply.await_args_list] == [
-        "Checking...",
-        "Complete answer",
-    ]
+    footer = "Token: Input 1,200 · Output 90"
+    sent = [c.args[2] for c in reply.await_args_list]
+    if mode == "final":
+        assert sent == ["Checking...", f"Complete answer\n\n{footer}"]
+    elif mode == "duplicate":
+        assert sent == ["Checking..."]
+    else:
+        assert not sent
+    if mode in ("duplicate", "tool_only"):
+        message.reply_text.assert_awaited_once_with(footer)
+    else:
+        message.reply_text.assert_not_awaited()
+    assert turn_tokens.footer(None) == "Token: Input 0 · Output 0"

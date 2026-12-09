@@ -20,7 +20,7 @@ from kmua.common.safe_http import UnsafeUrlError, safe_download_bytes
 from kmua.common.upload import UPLOAD_THRESHOLD_BYTES, UploadError, upload_file
 from kmua.logger import logger
 
-from .. import datatype
+from .. import datatype, turn_tokens
 from . import block, code_repo, io, send_ops, workspace
 
 # method -> (pyrogram client method, allowed params, required params)
@@ -712,6 +712,12 @@ async def tg(
         from ..input_format import _dice_text
 
         detail = " " + _dice_text(dice)
+    if (
+        target_chat_id == ctx.deps.chat_id
+        and (method.startswith("send") or method in ("copyMessage", "forwardMessage"))
+        and method not in ("sendChatAction", "sendReaction")
+    ):
+        turn_tokens.mark_content_sent()
     if message_id is not None:
         return f"{method} sent (message_id={message_id}).{detail}"
     return f"{method} OK.{detail}"

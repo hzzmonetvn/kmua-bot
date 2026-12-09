@@ -344,6 +344,7 @@ Bot回复: {bot_full_output}
                 subject=subject,
                 trace_kind="followup",
                 coverage_meta=state.PromptCoverage(last_message_id=message.id),
+                initial_usage=relevance_result.usage,
             ),
         )
 

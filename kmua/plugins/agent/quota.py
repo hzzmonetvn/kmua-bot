@@ -31,6 +31,7 @@ from kmua.enums import ChatID
 from kmua.i18n import i18n
 from kmua.logger import logger
 from kmua.plugins.agent import state as agent_state
+from kmua.plugins.agent import turn_tokens
 
 SCOPE_USER = database.SCOPE_USER
 SCOPE_CHAT = database.SCOPE_CHAT
@@ -176,6 +177,7 @@ async def _plan(subject: Subject) -> tuple[list[database.ChargeAccount], bool]:
 async def get_state(subject: Subject) -> QuotaState:
     """完整只读状态(每个账户的用量/额度/余额 + 豁免), 供 /quota 与拒绝提示使用。"""
     accounts, exempt = await _plan(subject)
+    exempt = exempt or app_config.agent_quota_free_daily_tokens <= 0
     day = database.utc_day()
     states: list[AccountState] = []
     for account in accounts:
@@ -207,6 +209,8 @@ async def can_start(subject: Subject) -> bool:
     TTL, 而这里省下的只是每账户一次点查 —— 相对 agent 随后要做的取历史、下载媒体、
     调模型, 不值一提。刷屏防护由 `notify_exhausted` 的提示节流负责, 它不会掩盖状态。
     """
+    if app_config.agent_quota_free_daily_tokens <= 0:
+        return True
     accounts, exempt = await _plan(subject)
     return exempt or await _has_capacity(accounts)
 
@@ -236,7 +240,11 @@ async def settle(subject: Subject, usage: RunUsage | None) -> None:
     豁免只免扣费, 不免统计 —— 不记的话 /quota 与面板就看不到 owner、全局管理员和
     豁免群实际花掉的 token。
     """
-    accounts, exempt = await _plan(subject)
+    turn_tokens.record(usage)
+    if app_config.agent_quota_free_daily_tokens <= 0:
+        accounts, exempt = [], True
+    else:
+        accounts, exempt = await _plan(subject)
     day = database.utc_day()
     input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
     output_tokens = int(getattr(usage, "output_tokens", 0) or 0)

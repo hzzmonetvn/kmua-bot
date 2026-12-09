@@ -14,7 +14,7 @@ from kmua.config import app_config
 from kmua.logger import logger
 from kmua.plugins.manyacg import manyacg
 
-from .. import datatype, sticker_memory, sticker_vec
+from .. import datatype, sticker_memory, sticker_vec, turn_tokens
 
 
 @dataclass
@@ -402,6 +402,7 @@ async def send_sticker(
     # Mark as already called this turn so prepare_periodic_sticker suppresses
     # the "MUST call" hint for any further steps within the same agent run.
     ctx.deps.tools_called_this_turn.add("send_sticker")
+    turn_tokens.mark_content_sent()
     return SendResult(success=True).text()
 
 
@@ -504,7 +505,9 @@ async def send_anime_photo(
 
         if len(fetched) == 1:
             artwork, picture = fetched[0]
-            return await _send_anime_photo_single(ctx, artwork, picture)
+            result = await _send_anime_photo_single(ctx, artwork, picture)
+            turn_tokens.mark_content_sent()
+            return result
 
         media: list[
             pyrogram.types.InputMediaPhoto
@@ -531,6 +534,7 @@ async def send_anime_photo(
                 message_id=ctx.deps.message.id,
             ),
         )
+        turn_tokens.mark_content_sent()
         first_artwork, _ = fetched[0]
         return AnimePhotoResult(
             success=True,
