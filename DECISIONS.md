@@ -142,3 +142,14 @@ Production was swapped onto the merged build from `/home/opc/waku-deploy`
 Rollback is two steps: `bash /home/opc/waku-deploy/rollback.sh` restores the
 old image and recreates the container; the old source tree is still in git at
 `e1005f7c` and can be restored with `git checkout`.
+
+## Sticker search when embeddings are unavailable
+
+- Keep vector search as the first choice. If the provider fails to embed a
+  query or vector search finds nothing, match words in saved descriptions from
+  the current chat. Do not send an unrelated sticker when no words match.
+- Save new descriptions even when embedding fails. Keep existing vectors and
+  the schema unchanged; previously saved descriptions work immediately.
+- Rejected switching embedding models in place: identical vector dimensions
+  do not guarantee compatible embeddings. The keyword fallback is less
+  flexible than semantic search but does not need credentials or a rebuild.

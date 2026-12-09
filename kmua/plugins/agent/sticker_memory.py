@@ -190,10 +190,6 @@ async def _process_sticker(
         return
 
     embedding = await get_embedding(description)
-    if not embedding:
-        logger.warning(f"sticker {file_unique_id}: no embedding generated, skipping")
-        return
-
     await sticker_vec.upsert(file_unique_id, file_id, chat_id, description, embedding)
 
 

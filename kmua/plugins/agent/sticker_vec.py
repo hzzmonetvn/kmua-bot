@@ -1,4 +1,5 @@
 import asyncio
+import re
 import struct
 import time
 from collections.abc import AsyncGenerator
@@ -149,7 +150,7 @@ async def upsert(
     file_id: str,
     chat_id: int,
     description: str,
-    embedding: list[float],
+    embedding: list[float] | None,
 ) -> None:
     async with _connect(write=True) as db:
         await _lazy_evict(db, chat_id)
@@ -165,13 +166,6 @@ async def upsert(
                 "UPDATE stickers SET file_id=?, description=?, last_seen=? WHERE id=?",
                 (file_id, description, now, row_id),
             )
-            await db.execute(
-                "DELETE FROM sticker_embeddings WHERE rowid = ?", (row_id,)
-            )
-            await db.execute(
-                "INSERT INTO sticker_embeddings(rowid, embedding) VALUES (?, ?)",
-                (row_id, _pack(embedding)),
-            )
         else:
             cur = await db.execute(
                 "INSERT INTO stickers(file_unique_id, file_id, chat_id, description, last_seen) "
@@ -179,6 +173,11 @@ async def upsert(
                 (file_unique_id, file_id, chat_id, description, now),
             )
             row_id = cur.lastrowid
+        if embedding:
+            if existing:
+                await db.execute(
+                    "DELETE FROM sticker_embeddings WHERE rowid = ?", (row_id,)
+                )
             await db.execute(
                 "INSERT INTO sticker_embeddings(rowid, embedding) VALUES (?, ?)",
                 (row_id, _pack(embedding)),
@@ -266,3 +265,25 @@ async def search(
                 break
             result.append((r[0], r[1], r[2]))
         return result
+
+
+async def search_by_description(chat_id: int, query: str) -> tuple[str, str] | None:
+    """Match whole words in this chat's saved descriptions without vectors."""
+    words = {word for word in re.findall(r"\w+", query.casefold()) if len(word) > 2}
+    if not words:
+        return None
+    async with _connect() as db:
+        rows = await db.execute_fetchall(
+            "SELECT file_id, description FROM stickers "
+            "WHERE chat_id = ? AND description IS NOT NULL "
+            "ORDER BY last_seen DESC, id DESC",
+            (chat_id,),
+        )
+    best = None
+    best_score = 0
+    for file_id, description in rows:
+        score = len(words.intersection(re.findall(r"\w+", description.casefold())))
+        if score > best_score:
+            best = (file_id, description)
+            best_score = score
+    return best

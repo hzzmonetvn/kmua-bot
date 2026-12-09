@@ -361,8 +361,9 @@ async def send_sticker(
     """Search for a semantically matching sticker and send it.
 
     Args:
-        query: Natural language description of the desired sticker, e.g. "happy excited",
-               "sad crying", "thumbs up approval".
+        query: Describe the desired emotion using short English keywords, e.g.
+               "happy excited", "sad crying", "thumbs up approval". English
+               keywords also work when only description search is available.
     """
     if ctx.deps.chat_id is None or ctx.deps.message is None:
         return SendResult(
@@ -375,17 +376,18 @@ async def send_sticker(
         ).text()
 
     embedding = await sticker_memory.get_embedding(query)
-    if embedding is None:
-        raise ModelRetry("Failed to embed query.")
-
-    results = await sticker_vec.search(ctx.deps.chat_id, embedding, k=1)
-    if not results:
-        raise ModelRetry("No matching sticker found in this group's sticker memory.")
-
-    file_id, description, distance = results[0]
-    logger.debug(
-        f"send_sticker: query={query!r} -> description={description!r} distance={distance:.4f}"
-    )
+    results = await sticker_vec.search(ctx.deps.chat_id, embedding, k=1) if embedding else []
+    if results:
+        file_id, description, _ = results[0]
+    else:
+        match = await sticker_vec.search_by_description(ctx.deps.chat_id, query)
+        if match is None:
+            return SendResult(
+                success=False,
+                message="No matching sticker in this group. Try different English keywords.",
+            ).text()
+        file_id, description = match
+    logger.debug(f"send_sticker: query={query!r} -> description={description!r}")
     try:
         await ctx.deps.client.send_sticker(
             chat_id=ctx.deps.chat_id,
