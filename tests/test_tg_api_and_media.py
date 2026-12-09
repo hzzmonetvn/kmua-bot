@@ -214,3 +214,40 @@ def test_upload_failure_is_reported(monkeypatch):
     )
     assert kwargs is None
     assert "uploading it failed" in note
+
+
+# --------------------------------------------------------------- dice
+
+def test_dice_text_reports_the_rolled_face():
+    from types import SimpleNamespace
+
+    assert input_format._dice_text(SimpleNamespace(emoji="🎲", value=4)) == "[dice rolled 4]"
+    assert input_format._dice_text(SimpleNamespace(emoji="🎯", value=6)) == "[darts rolled 6]"
+    assert "rolled" in input_format._dice_text(SimpleNamespace(emoji="🎰", value=29))
+
+
+def test_dice_is_text_only_not_unprocessed():
+    """A rolled dice must not be reported as unviewable content."""
+    import pyrogram
+
+    message = type("M", (), {
+        "media": pyrogram.enums.MessageMediaType.DICE,
+        "dice": None, "photo": None, "sticker": None, "document": None,
+        "video": None, "animation": None, "video_note": None,
+    })()
+    assert input_format._unprocessed_reason(message) is None
+
+
+def test_dice_and_peer_media_have_type_names():
+    import pyrogram
+
+    names = input_format._MEDIA_TYPE_NAMES
+    for kind in (
+        pyrogram.enums.MessageMediaType.DICE,
+        pyrogram.enums.MessageMediaType.GAME,
+        pyrogram.enums.MessageMediaType.LOCATION,
+        pyrogram.enums.MessageMediaType.VENUE,
+        pyrogram.enums.MessageMediaType.CONTACT,
+        pyrogram.enums.MessageMediaType.POLL,
+    ):
+        assert kind in names, kind

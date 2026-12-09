@@ -46,6 +46,20 @@ _INPUTS_KEY = {
     pyrogram.enums.MessageMediaType.VOICE: "audio",
 }
 
+# Media kinds with no binary payload: the whole content is text the prompt
+# already carries (a link, a rolled dice value, coordinates, a poll question).
+_TEXT_ONLY_MEDIA = frozenset(
+    {
+        pyrogram.enums.MessageMediaType.WEB_PAGE,
+        pyrogram.enums.MessageMediaType.DICE,
+        pyrogram.enums.MessageMediaType.GAME,
+        pyrogram.enums.MessageMediaType.LOCATION,
+        pyrogram.enums.MessageMediaType.VENUE,
+        pyrogram.enums.MessageMediaType.CONTACT,
+        pyrogram.enums.MessageMediaType.POLL,
+    }
+)
+
 
 def _video_like_payload(
     message: pyrogram.types.Message,
@@ -108,7 +122,49 @@ _MEDIA_TYPE_NAMES = {
     pyrogram.enums.MessageMediaType.VIDEO_NOTE: "video_note",
     pyrogram.enums.MessageMediaType.ANIMATION: "animation",
     pyrogram.enums.MessageMediaType.LIVE_PHOTO: "live_photo",
+    pyrogram.enums.MessageMediaType.DICE: "dice",
+    pyrogram.enums.MessageMediaType.GAME: "game",
+    pyrogram.enums.MessageMediaType.LOCATION: "location",
+    pyrogram.enums.MessageMediaType.VENUE: "venue",
+    pyrogram.enums.MessageMediaType.CONTACT: "contact",
+    pyrogram.enums.MessageMediaType.POLL: "poll",
+    pyrogram.enums.MessageMediaType.STORY: "story",
 }
+
+
+# Dice/animated emoji faces. Telegram reports the rolled value, which is what a
+# user asks about ("what did it land on?"); the emoji alone does not tell them.
+_DICE_FACE_VALUE: dict[str, str] = {
+    "🎲": "number",
+    "🎯": "number",
+    "🎳": "number",
+    "🏀": "number",
+    "⚽": "number",
+    "🎰": "slot",
+    "🧠": "number",
+}
+
+_DICE_FACE_LABEL: dict[str, str] = {
+    "🎲": "dice",
+    "🎯": "darts",
+    "🎳": "bowling",
+    "🏀": "basketball",
+    "⚽": "football",
+    "🎰": "slot machine",
+}
+
+
+def _dice_text(dice: Any) -> str:
+    """Readable outcome of a dice/animated-emoji media: face and rolled value."""
+    emoji = getattr(dice, "emoji", None) or "🎲"
+    value = getattr(dice, "value", None)
+    label = _DICE_FACE_LABEL.get(emoji, f"animated emoji {emoji}")
+    if value is None:
+        return f"[{label} rolled]"
+    if _DICE_FACE_VALUE.get(emoji) == "slot":
+        # Slot shows three reels encoded as 0-63; 1 means triple BAR-ish win.
+        return f"[{label} rolled value={value}{' (jackpot)' if value == 64 else ''}]"
+    return f"[{label} rolled {value}]"
 
 
 def media_type_name(
@@ -513,8 +569,9 @@ def _unprocessed_reason(message: pyrogram.types.Message) -> str | None:
     """Why this media cannot be delivered even in principle (not budget)."""
     if message.media is None:
         return None
-    if message.media is pyrogram.enums.MessageMediaType.WEB_PAGE:
-        # The link text is already present; there is no payload to deliver.
+    if message.media in _TEXT_ONLY_MEDIA:
+        # Represented entirely by text (link, rolled dice, coordinates), so
+        # there is no binary payload to deliver.
         return None
     if is_deliverable(message):
         return None
@@ -592,6 +649,22 @@ def _msg_line(
     if message.service is not None:
         # join/leave/pin/title change: no text or caption, describe the event
         text = _service_text(message)
+    elif message.dice is not None:
+        text = _dice_text(message.dice)
+    elif message.location is not None:
+        text = (
+            f"[location {message.location.latitude}, {message.location.longitude}]"
+        )
+    elif message.venue is not None:
+        venue = message.venue
+        text = f"[venue {venue.title} - {venue.address}]"
+    elif message.contact is not None:
+        contact = message.contact
+        text = f"[contact {contact.first_name} {contact.phone_number}]"
+    elif message.poll is not None:
+        poll = message.poll
+        options = ", ".join(opt.text for opt in (poll.options or []))
+        text = f"[poll {poll.question} | options: {options}]"
     else:
         text = message_plain_text(message)
     attrs.append(f"text={_quote(text)}")

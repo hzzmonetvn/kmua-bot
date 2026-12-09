@@ -702,9 +702,19 @@ async def tg(
         logger.error(f"tg {method} error: {e.__class__.__name__}: {e}")
         return f"Error: {method} failed: {e.__class__.__name__}"
     message_id = getattr(result, "message_id", None)
+    if message_id is None:
+        message_id = getattr(result, "id", None)
+    # The roll (or poll id) only exists in the returned message; returning just
+    # "sent" leaves the model unable to answer "what did I roll?".
+    dice = getattr(result, "dice", None)
+    detail = ""
+    if dice is not None:
+        from ..input_format import _dice_text
+
+        detail = " " + _dice_text(dice)
     if message_id is not None:
-        return f"{method} sent (message_id={message_id})."
-    return f"{method} OK."
+        return f"{method} sent (message_id={message_id}).{detail}"
+    return f"{method} OK.{detail}"
 
 
 __all__ = ["tg"]
