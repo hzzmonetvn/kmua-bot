@@ -46,16 +46,17 @@ async def mention_me_filter_func(
     text = message.text or message.caption or ""
     if not text:
         return False
-    if any(name in text for name in wake_names()):
+    haystack = text.casefold()
+    if any(name in haystack for name in wake_names()):
         return True
     if not client.me:
         return False
     username = client.me.username
     if not username:
         return False
-    if username in text:
+    if username.casefold() in haystack:
         return True
-    if message.caption and username in message.caption:
+    if message.caption and username.casefold() in message.caption.casefold():
         return True
     return False
 

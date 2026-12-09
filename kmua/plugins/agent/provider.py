@@ -116,6 +116,8 @@ def make_chat_model(
     - "chat_completions" (default): returns VideoCapableOpenAIChatModel
     - "responses": returns OpenAIResponsesModel
     """
+    if not spec or spec.strip().lower() in ("default", "reset", "clear", "none"):
+        spec = app_config.agent_model
     provider_name, model_name = _parse_spec(spec)
     cfg = _get_provider(provider_name)
     # The 9router gateway routes by the full "cx/model" spec, so providers that

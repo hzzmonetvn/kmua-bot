@@ -129,7 +129,7 @@ async def _follow_up_filter_func(
         text = (message.text or message.caption or "").strip()
         if not text:
             return False
-        if any(name in text for name in wake_names()):
+        if any(name in text.casefold() for name in wake_names()):
             return False
         if not state.enqueue_interjection(chat.id, user.id, text):
             logger.warning(

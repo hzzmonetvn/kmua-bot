@@ -17,7 +17,7 @@ def _bot_wake_keywords() -> list[str]:
     keywords = [keyword.casefold() for keyword in app_config.bot_keywords if keyword.strip()]
     if keywords:
         return keywords
-    return [name.casefold() for name in wake_names()]
+    return wake_names()
 
 _BOTTLE_MSG_PREFIX = "bottle_msg:"
 _REPLY_INTENT_PREFIX = "bottle_reply_intent:"

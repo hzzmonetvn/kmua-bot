@@ -769,14 +769,15 @@ app_config = _get_typed_config(_AppConfig)
 
 
 def wake_names() -> list[str]:
-    """Names that address the bot in chat, in the order they are configured.
+    """Names that address the bot in chat, matched case-insensitively.
 
     ``nickname`` holds one name historically; a comma-separated value lets a
-    deployment answer to several (a rename leaves old names working).
+    deployment answer to several (a rename leaves old names working). Names are
+    lowercased here because every caller compares against lowercased text, so
+    "Sv29" and "sv29" address the bot alike.
     """
     raw = app_config.nickname or ""
-    names = [part.strip() for part in raw.split(",")]
-    return [name for name in names if name]
+    return [part.strip().casefold() for part in raw.split(",") if part.strip()]
 
 _legacy_health_keys_used = _apply_legacy_health_aliases(app_config)
 
