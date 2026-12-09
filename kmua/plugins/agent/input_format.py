@@ -132,39 +132,43 @@ _MEDIA_TYPE_NAMES = {
 }
 
 
-# Dice/animated emoji faces. Telegram reports the rolled value, which is what a
-# user asks about ("what did it land on?"); the emoji alone does not tell them.
-_DICE_FACE_VALUE: dict[str, str] = {
-    "🎲": "number",
-    "🎯": "number",
-    "🎳": "number",
-    "🏀": "number",
-    "⚽": "number",
-    "🎰": "slot",
-    "🧠": "number",
-}
-
-_DICE_FACE_LABEL: dict[str, str] = {
+# Dice/animated emoji. Only the numeric die is a number a user reads; the other
+# faces are animation outcomes whose value is an internal frame index, so
+# printing "rolled 3" for basketball would be plain wrong (a shot either goes in
+# or it does not). Basketball/football/darts/bowling report the value they had
+# at send time; the face on screen is what a human judges.
+_DICE_LABELS: dict[str, str] = {
     "🎲": "dice",
     "🎯": "darts",
     "🎳": "bowling",
     "🏀": "basketball",
     "⚽": "football",
     "🎰": "slot machine",
+    "🧠": "brain",
 }
 
 
 def _dice_text(dice: Any) -> str:
-    """Readable outcome of a dice/animated-emoji media: face and rolled value."""
+    """Readable outcome of a dice message.
+
+    The numeric die carries a real result. Animated faces (basketball, football,
+    darts, bowling) encode a frame index in `value`, not a score, so only the
+    face is reported and the model is told not to invent a number.
+    """
     emoji = getattr(dice, "emoji", None) or "🎲"
     value = getattr(dice, "value", None)
-    label = _DICE_FACE_LABEL.get(emoji, f"animated emoji {emoji}")
-    if value is None:
-        return f"[{label} rolled]"
-    if _DICE_FACE_VALUE.get(emoji) == "slot":
-        # Slot shows three reels encoded as 0-63; 1 means triple BAR-ish win.
-        return f"[{label} rolled value={value}{' (jackpot)' if value == 64 else ''}]"
-    return f"[{label} rolled {value}]"
+    label = _DICE_LABELS.get(emoji, f"animated emoji {emoji}")
+    if emoji == "🎰":
+        if value is None:
+            return "[slot machine spun]"
+        return f"[slot machine spun, jackpot reel landed]" if value == 64 else "[slot machine spun, no jackpot]"
+    if emoji in ("🎲", "🧠"):
+        return f"[{label} rolled {value}]" if value is not None else f"[{label} rolled]"
+    # Animated sports faces: the outcome is visual, value is not a score.
+    return (
+        f"[{label} animation sent — the outcome is visual; "
+        "do not state a score or say whether it went in]"
+    )
 
 
 def media_type_name(

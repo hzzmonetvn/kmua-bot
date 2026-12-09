@@ -218,12 +218,29 @@ def test_upload_failure_is_reported(monkeypatch):
 
 # --------------------------------------------------------------- dice
 
-def test_dice_text_reports_the_rolled_face():
+def test_numeric_die_reports_its_face():
     from types import SimpleNamespace
 
     assert input_format._dice_text(SimpleNamespace(emoji="🎲", value=4)) == "[dice rolled 4]"
-    assert input_format._dice_text(SimpleNamespace(emoji="🎯", value=6)) == "[darts rolled 6]"
-    assert "rolled" in input_format._dice_text(SimpleNamespace(emoji="🎰", value=29))
+
+
+def test_sports_faces_never_claim_a_score():
+    """A basketball's value is a frame index, not points; saying "3" would be wrong."""
+    from types import SimpleNamespace
+
+    for emoji in ("🏀", "⚽", "🎯", "🎳"):
+        text = input_format._dice_text(SimpleNamespace(emoji=emoji, value=3))
+        assert "do not state a score" in text
+        assert "rolled 3" not in text
+
+
+def test_slot_reports_jackpot_without_the_raw_reel_number():
+    from types import SimpleNamespace
+
+    assert "jackpot reel landed" in input_format._dice_text(
+        SimpleNamespace(emoji="🎰", value=64))
+    assert "no jackpot" in input_format._dice_text(
+        SimpleNamespace(emoji="🎰", value=29))
 
 
 def test_dice_is_text_only_not_unprocessed():
