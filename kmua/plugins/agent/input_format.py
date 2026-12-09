@@ -18,14 +18,19 @@ from pydantic_ai import BinaryContent, UserContent
 
 from kmua import enums
 from kmua.common.rich_message import message_plain_text
-from kmua.common.utils import is_explicit_reply
+from kmua.common.utils import is_explicit_reply, video_first_frame
 from kmua.config import app_config
 from kmua.logger import logger
 from kmua.plugins.agent import datatype, state
 
 # Media types deliverable to the model, with size caps and the multimodal-inputs key.
+# A video whose payload exceeds its cap is not dropped: its first frame is
+# extracted instead (see _download), because the cap is about the request size
+# the model will accept, not about whether the bot can see the content.
 _SIZE_CAPS = {
     pyrogram.enums.MessageMediaType.VIDEO: 20 * 1024 * 1024,
+    pyrogram.enums.MessageMediaType.VIDEO_NOTE: 20 * 1024 * 1024,
+    pyrogram.enums.MessageMediaType.ANIMATION: 20 * 1024 * 1024,
     pyrogram.enums.MessageMediaType.AUDIO: 10 * 1024 * 1024,
     pyrogram.enums.MessageMediaType.VOICE: 10 * 1024 * 1024,
     pyrogram.enums.MessageMediaType.DOCUMENT: 10 * 1024 * 1024,
@@ -33,9 +38,27 @@ _SIZE_CAPS = {
 
 _INPUTS_KEY = {
     pyrogram.enums.MessageMediaType.VIDEO: "video",
+    pyrogram.enums.MessageMediaType.VIDEO_NOTE: "video",
+    # GIFs and silent mp4s arrive as animation; the frame fallback covers models
+    # that cannot take video, so treat them as video input.
+    pyrogram.enums.MessageMediaType.ANIMATION: "video",
     pyrogram.enums.MessageMediaType.AUDIO: "audio",
     pyrogram.enums.MessageMediaType.VOICE: "audio",
 }
+
+
+def _video_like_payload(
+    message: pyrogram.types.Message,
+) -> pyrogram.types.Video | pyrogram.types.Animation | pyrogram.types.VideoNote | None:
+    """The video-ish payload of a message, whatever type Telegram labelled it."""
+    media = message.media
+    if media is pyrogram.enums.MessageMediaType.VIDEO:
+        return message.video
+    if media is pyrogram.enums.MessageMediaType.ANIMATION:
+        return message.animation
+    if media is pyrogram.enums.MessageMediaType.VIDEO_NOTE:
+        return message.video_note
+    return None
 
 
 def document_mime(document: pyrogram.types.Document | None) -> str | None:
@@ -168,11 +191,17 @@ def is_deliverable(
     payload = getattr(message, media.name.lower(), None) if media.name else None
     if payload is None or not getattr(payload, "file_id", None):
         return False
+    key = _INPUTS_KEY.get(media)
+    if key is None or key not in app_config.agent_multimodal_inputs:
+        return False
+    # Oversized video still gets delivered: the download step extracts a frame
+    # instead of sending the whole payload, so the size cap must not drop it.
+    if _video_like_payload(message) is not None:
+        return True
     size = getattr(payload, "file_size", None)
     if size is not None and size > cap:
         return False
-    key = _INPUTS_KEY.get(media)
-    return key is not None and key in app_config.agent_multimodal_inputs
+    return True
 
 
 def deliverable_file_id(message: pyrogram.types.Message) -> str | None:
@@ -415,6 +444,25 @@ async def _download(
         media_type = document_mime(message.document) or "application/octet-stream"
     else:
         media_type = getattr(payload, "mime_type", None) or "application/octet-stream"
+    video_payload = _video_like_payload(message)
+    if video_payload is not None:
+        cap = _SIZE_CAPS[media]
+        size = getattr(video_payload, "file_size", None)
+        oversized = size is None or size > cap
+        # A video note and an oversized video both exceed what a model will
+        # accept as a native attachment. A GIF may arrive as animation; it is
+        # usually small enough to send as-is, so only fall back to a frame when
+        # the payload is too big or the model rejected video.
+        if oversized or media is pyrogram.enums.MessageMediaType.VIDEO_NOTE:
+            frame = await video_first_frame(data.getvalue())
+            if frame is not None:
+                return BinaryContent(data=frame, media_type="image/jpeg")
+            logger.warning(
+                f"video frame extraction failed for {media.name.lower()}; "
+                "falling back to the markdown descriptor only"
+            )
+            return None
+        return BinaryContent(data=data.getvalue(), media_type=media_type or "video/mp4")
     return BinaryContent(data=data.getvalue(), media_type=media_type)
 
 

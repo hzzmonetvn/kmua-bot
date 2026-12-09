@@ -48,6 +48,20 @@ async def get_chat_prompt_override(chat_id: int) -> str | None:
     return await memttlcache.get(state.chat_prompt_override_key(chat_id))
 
 
+async def get_chat_effort_override(chat_id: int) -> str | None:
+    """Return the per-chat reasoning effort override, or None when unset."""
+    return await memttlcache.get(state.chat_effort_override_key(chat_id))
+
+
+async def set_chat_effort_override(chat_id: int, effort: str | None) -> None:
+    """Set (or clear, when None) the per-chat reasoning effort override."""
+    key = state.chat_effort_override_key(chat_id)
+    if effort is None:
+        await memttlcache.delete(key)
+    else:
+        await memttlcache.set(key, effort)
+
+
 async def set_chat_prompt_override(chat_id: int, prompt: str | None) -> None:
     """Set the per-chat system prompt override; None clears it."""
     key = state.chat_prompt_override_key(chat_id)
@@ -346,6 +360,14 @@ async def _run_agent_impl(
         )
     else:
         model_settings = provider.make_model_settings(app_config.agent_model_options)
+    # A per-chat /effort override wins over the configured default. The value
+    # is sent through the provider's thinking/reasoning knob, so the same code
+    # works for OpenAI-compatible and reasoning-style endpoints.
+    effort = await get_chat_effort_override(chat_id) or app_config.agent_reasoning_effort
+    if effort:
+        base = dict(model_settings.__dict__) if model_settings is not None else {}
+        base["thinking"] = effort
+        model_settings = provider.make_model_settings(base)
 
     try:
         ctx = typing_keepalive

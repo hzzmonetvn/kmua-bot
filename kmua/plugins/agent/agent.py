@@ -41,9 +41,11 @@ from .output import TypingKeepAlive
 from .tool_status import StatusReportingToolset
 from .prompt import _download_media_with_timeout, build_ctx_info, get_input_prompt
 from .runner import (
+    get_chat_effort_override,
     get_chat_model_override,
     get_chat_prompt_override,
     run_agent,
+    set_chat_effort_override,
     set_chat_model_override,
     set_chat_prompt_override,
 )
@@ -893,6 +895,157 @@ if app_config.agent and app_config.agent_model:
                     f"Admin {user.id} reset small model override for chat {target_chat_id} "
                     f"(was: {current!r})"
                 )
+
+    @PyrogramClient.on_message(pyrogram.filters.command("compact"), group=0)
+    async def compact_command(
+        client: PyrogramClient, message: pyrogram.types.Message
+    ):
+        """Compact this conversation's history in place.
+
+        Only this chat's own history is rewritten. The shared bot-wide memory is
+        summarized and trimmed automatically by its own mechanism, so /compact
+        does not touch it. While the compact runs, this chat answers nothing.
+        """
+        if not app_config.agent:
+            return
+        user = message.sender_chat or message.from_user
+        if not user or not user.id:
+            return
+        chat_id = message.chat.id if message.chat else user.id
+        if not chat_id or not is_chat_allowed(chat_id):
+            return
+        user_config = await database.get_user_config(user.id)
+        lang = user_config.lang
+
+        key = state.history_key(chat_id, user.id)
+        history: list[ModelMessage] = await common.memttlcache.get(key, [])
+        if len(history) < 2:
+            await message.reply_text(
+                "Cuộc trò chuyện này chưa có gì để nén."
+            )
+            return
+
+        lock = state.get_conversation_lock(chat_id, user.id)
+        if lock.locked():
+            await message.reply_text(
+                "Đang có lượt xử lý khác trong chat này, thử lại sau khi nó xong."
+            )
+            return
+        await lock.acquire()
+        notice = None
+        try:
+            notice = await message.reply_text("Đang nén cuộc trò chuyện…")
+            before = len(history)
+            compressed = await compact_history(history, model, deps=None)
+            await common.memttlcache.set(
+                key, compressed, ttl=app_config.cachettl_agent_history
+            )
+            after = len(compressed)
+            logger.info(
+                f"Chat {chat_id} user {user.id} compacted history {before} -> {after}"
+            )
+            await notice.edit_text(
+                f"Đã nén xong: {before} → {after} messages."
+            )
+        except Exception as e:
+            logger.error(f"compact failed: {e.__class__.__name__}: {e}")
+            if notice is not None:
+                await notice.edit_text(
+                    f"Nén thất bại: {e.__class__.__name__}"
+                )
+        finally:
+            lock.release()
+
+    @PyrogramClient.on_message(pyrogram.filters.command("effort"), group=0)
+    async def effort_command(
+        client: PyrogramClient, message: pyrogram.types.Message
+    ):
+        """Show or set the reasoning effort for a chat.
+
+        /effort                    -> show the current setting
+        /effort high               -> set, for this chat
+        /effort @<chat_id> low     -> set, for another chat
+        /effort reset              -> clear, fall back to the global default
+        """
+        if not app_config.agent:
+            return
+        user = message.from_user
+        if not user or not user.id:
+            return
+        db_user = await database.get_user_by_id(user.id)
+        if not db_user:
+            return
+        if not db_user.is_bot_global_admin and user.id not in app_config.owners:
+            return
+        current_chat_id = message.chat.id if message.chat else None
+        if not current_chat_id or not is_chat_allowed(current_chat_id):
+            return
+
+        args = (message.text or "").split()[1:]
+        target_chat_id = current_chat_id
+        if args and args[0].startswith("@"):
+            maybe = args[0][1:]
+            if maybe.lstrip("-").isdigit() and maybe not in ("", "-"):
+                target_chat_id = int(maybe)
+                args = args[1:]
+        if not is_chat_allowed(target_chat_id):
+            return
+        if target_chat_id != current_chat_id:
+            label = await _chat_label(client, target_chat_id)
+            chat_desc = f"chat <code>{html.escape(label)}</code>"
+        else:
+            chat_desc = "this chat"
+
+        levels = ("minimal", "low", "medium", "high", "xhigh")
+        resets = {"default", "reset", "clear", "none", "off"}
+        current = await get_chat_effort_override(target_chat_id)
+        global_default = app_config.agent_reasoning_effort or "(unset)"
+
+        if not args:
+            lines = [
+                f"<b>Reasoning effort for {chat_desc}:</b>",
+                f"  override: <code>{current or '(none)'}</code>",
+                f"  global default: <code>{global_default}</code>",
+                "",
+                f"Usage: <code>/effort [@chat_id] [{'|'.join(levels)}|reset]</code>",
+                "Levels: " + ", ".join(levels) + ".",
+                "Omit the level to show this message; use reset to fall back.",
+            ]
+            await message.reply_text(
+                "\n".join(lines), parse_mode=pyrogram.enums.ParseMode.HTML
+            )
+            return
+
+        wanted = args[0].strip().lower()
+        if wanted in resets:
+            await set_chat_effort_override(target_chat_id, None)
+            await message.reply_text(
+                f"Reasoning effort for {chat_desc} reset to the global default "
+                f"<code>{global_default}</code> (was: <code>{current or '(none)'}</code>).",
+                parse_mode=pyrogram.enums.ParseMode.HTML,
+            )
+            logger.info(
+                f"Admin {user.id} reset effort override for chat {target_chat_id} "
+                f"(was {current!r})"
+            )
+            return
+        if wanted not in levels:
+            await message.reply_text(
+                f"Unknown effort level <code>{html.escape(wanted)}</code>. "
+                f"Use one of: {', '.join(levels)}, or reset.",
+                parse_mode=pyrogram.enums.ParseMode.HTML,
+            )
+            return
+        await set_chat_effort_override(target_chat_id, wanted)
+        await message.reply_text(
+            f"Reasoning effort for {chat_desc} set to <code>{wanted}</code> "
+            f"(was: <code>{current or global_default}</code>).",
+            parse_mode=pyrogram.enums.ParseMode.HTML,
+        )
+        logger.info(
+            f"Admin {user.id} set effort override for chat {target_chat_id}: "
+            f"{current!r} -> {wanted!r}"
+        )
 
     @PyrogramClient.on_message(pyrogram.filters.command("prompt"), group=0)
     async def set_prompt_command(

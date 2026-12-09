@@ -65,10 +65,6 @@ class SearchConfig(pydantic.BaseModel):
     duckduckgo: SearchProviderConfig = pydantic.Field(
         default_factory=SearchProviderConfig
     )
-    keep_spec_as_model: bool = False
-    """Send the whole "provider/model" spec as the model id instead of only the
-    part after the first slash. Required by gateways that route on the full
-    prefixed id, e.g. 9router's "cx/codex-auto-review"."""
 
 
 class _AppConfig(pydantic.BaseModel):
@@ -297,6 +293,9 @@ class _AppConfig(pydantic.BaseModel):
     # extra_body for provider-native params, ... Empty dict = model defaults.
     # Keys are forwarded verbatim as ModelSettings; unknown keys are ignored.
     agent_model_options: dict[str, Any] = {}
+    # Default reasoning effort for every chat; /effort overrides it per chat.
+    # Sent as the provider's "thinking" setting; empty means provider default.
+    agent_reasoning_effort: str = ""
     agent_model_multimodal_options: dict[str, Any] = {}
     agent_model_small_options: dict[str, Any] = {}
     agent_struct_model_options: dict[str, Any] = {}

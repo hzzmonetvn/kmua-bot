@@ -198,6 +198,11 @@ def chat_model_override_key(chat_id: int, role: str = "main") -> str:
     return f"agent_chat_model_override:{role}:{chat_id}"
 
 
+def chat_effort_override_key(chat_id: int) -> str:
+    """Per-chat reasoning effort override (minimal/low/medium/high/xhigh)."""
+    return f"agent_chat_effort_override:{chat_id}"
+
+
 def periodic_sticker_counter_key(chat_id: int, user_id: int) -> str:
     return f"agent_periodic_sticker_counter:{chat_id}:{user_id}"
 

@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import random
 import shutil
 
@@ -142,6 +142,67 @@ async def webm_first_frame(webm_bytes: bytes) -> bytes | None:
     except Exception as e:
         logger.error(f"ffmpeg error: {e.__class__.__name__}: {e}")
         return None
+
+
+async def video_first_frame(
+    video_bytes: bytes,
+    *,
+    media_type: str = "image/jpeg",
+    max_bytes: int = 64 * 1024 * 1024,
+) -> bytes | None:
+    """Extract a representative frame from an mp4/webm/mov payload with ffmpeg.
+
+    Models cannot take a video larger than their request budget, and some cannot
+    take video at all, so the first frame is what they actually see. Returns None
+    when ffmpeg is unavailable, the payload is too big to buffer, or it fails.
+    """
+    if FFMPEG is None:
+        return None
+    if not video_bytes or len(video_bytes) > max_bytes:
+        logger.debug(
+            f"video too large or empty ({len(video_bytes)} bytes), skipping frame"
+        )
+        return None
+    # Seek slightly past the start: the very first frame of muxed video is often
+    # a black still, which tells the model nothing.
+    for seek in ("0.5", "0"):
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                FFMPEG,
+                "-ss",
+                seek,
+                "-i",
+                "pipe:0",
+                "-vframes",
+                "1",
+                "-f",
+                "image2",
+                "-vcodec",
+                "mjpeg" if media_type == "image/jpeg" else "webp",
+                "pipe:1",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            try:
+                stdout, _ = await asyncio.wait_for(
+                    proc.communicate(input=video_bytes), timeout=30
+                )
+            except TimeoutError:
+                logger.warning("ffmpeg video frame extraction timed out")
+                try:
+                    proc.kill()
+                    await proc.wait()
+                except Exception:
+                    pass
+                continue
+            if proc.returncode == 0 and stdout:
+                return stdout
+        except Exception as e:
+            logger.error(f"ffmpeg video frame error: {e.__class__.__name__}: {e}")
+            return None
+    logger.warning("ffmpeg could not extract a video frame")
+    return None
 
 
 def is_explicit_reply(message: Message) -> bool:

@@ -8,6 +8,7 @@ current chat; the only other allowed target is the current user.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from io import BytesIO
 from typing import Any
 
@@ -15,7 +16,8 @@ import pyrogram
 import pyrogram.errors
 from pydantic_ai import RunContext
 
-from kmua.common.safe_http import DEFAULT_MAX_BYTES, UnsafeUrlError, safe_download_bytes
+from kmua.common.safe_http import UnsafeUrlError, safe_download_bytes
+from kmua.common.upload import UPLOAD_THRESHOLD_BYTES, UploadError, upload_file
 from kmua.logger import logger
 
 from .. import datatype
@@ -25,17 +27,23 @@ from . import block, code_repo, io, send_ops, workspace
 _METHODS: dict[str, tuple[str, set[str], set[str]]] = {
     "sendMessage": (
         "send_message",
-        {"text", "parse_mode", "disable_web_page_preview", "reply_to_message_id"},
+        {"text", "parse_mode", "disable_web_page_preview", "reply_to_message_id",
+            "reply_markup",
+        },
         {"text"},
     ),
     "sendPhoto": (
         "send_photo",
-        {"photo", "caption", "has_spoiler", "reply_to_message_id"},
+        {"photo", "caption", "has_spoiler", "reply_to_message_id",
+            "reply_markup",
+        },
         {"photo"},
     ),
     "sendDocument": (
         "send_document",
-        {"document", "content", "file_name", "caption", "reply_to_message_id"},
+        {"document", "content", "file_name", "caption", "reply_to_message_id",
+            "reply_markup",
+        },
         set(),
     ),
     "sendReaction": (
@@ -51,28 +59,125 @@ _METHODS: dict[str, tuple[str, set[str], set[str]]] = {
             "is_anonymous",
             "allows_multiple_answers",
             "reply_to_message_id",
+            "reply_markup",
         },
         {"question", "options"},
     ),
     "sendDice": ("send_dice", {"emoji"}, set()),
+    # --- keyboards and edit/delete -------------------------------------
+    "editMessageText": (
+        "edit_message_text",
+        {"message_id", "text", "parse_mode", "disable_web_page_preview", "reply_markup"},
+        {"message_id", "text"},
+    ),
+    "editMessageReplyMarkup": (
+        "edit_message_reply_markup",
+        {"message_id", "reply_markup"},
+        {"message_id"},
+    ),
+    "editMessageCaption": (
+        "edit_message_caption",
+        {"message_id", "caption", "parse_mode", "reply_markup"},
+        {"message_id"},
+    ),
+    "deleteMessage": ("delete_messages", {"message_id"}, {"message_id"}),
+    "copyMessage": (
+        "copy_message",
+        {"from_chat_id", "message_id", "caption", "reply_markup"},
+        {"from_chat_id", "message_id"},
+    ),
+    "forwardMessage": (
+        "forward_messages",
+        {"from_chat_id", "message_id"},
+        {"from_chat_id", "message_id"},
+    ),
+    "pinChatMessage": ("pin_chat_message", {"message_id"}, {"message_id"}),
+    "unpinChatMessage": ("unpin_chat_message", {"message_id"}, set()),
+    # --- locations and contacts ----------------------------------------
+    "sendLocation": (
+        "send_location",
+        {"latitude", "longitude", "reply_to_message_id",
+            "reply_markup",
+        },
+        {"latitude", "longitude"},
+    ),
+    "sendVenue": (
+        "send_venue",
+        {
+            "latitude",
+            "longitude",
+            "title",
+            "address",
+            "foursquare_id",
+            "reply_to_message_id",
+            "reply_markup",
+        },
+        {"latitude", "longitude", "title", "address"},
+    ),
+    "sendContact": (
+        "send_contact",
+        {"phone_number", "first_name", "last_name", "vcard", "reply_to_message_id",
+            "reply_markup",
+        },
+        {"phone_number", "first_name"},
+    ),
+    # --- albums, files, chat actions -----------------------------------
+    "sendMediaGroup": (
+        "send_media_group",
+        {"media", "reply_to_message_id",
+            "reply_markup",
+        },
+        {"media"},
+    ),
+    "sendChatAction": (
+        "send_chat_action",
+        {"action"},
+        {"action"},
+    ),
+    "sendVideoNote": (
+        "send_video_note",
+        {"video_note", "length", "reply_to_message_id",
+            "reply_markup",
+        },
+        {"video_note"},
+    ),
+    # --- games (callback buttons that launch a game) -------------------
+    "sendGame": (
+        "send_game",
+        {"game_short_name", "reply_markup", "reply_to_message_id"},
+        {"game_short_name"},
+    ),
+    "setGameScore": (
+        "set_game_score",
+        {"user_id", "score", "force", "disable_edit_message", "message_id"},
+        {"user_id", "score"},
+    ),
     "sendAudio": (
         "send_audio",
-        {"audio", "caption", "reply_to_message_id"},
+        {"audio", "caption", "reply_to_message_id",
+            "reply_markup",
+        },
         {"audio"},
     ),
     "sendVideo": (
         "send_video",
-        {"video", "caption", "reply_to_message_id"},
+        {"video", "caption", "reply_to_message_id",
+            "reply_markup",
+        },
         {"video"},
     ),
     "sendVoice": (
         "send_voice",
-        {"voice", "caption", "reply_to_message_id"},
+        {"voice", "caption", "reply_to_message_id",
+            "reply_markup",
+        },
         {"voice"},
     ),
     "sendAnimation": (
         "send_animation",
-        {"animation", "caption", "reply_to_message_id"},
+        {"animation", "caption", "reply_to_message_id",
+            "reply_markup",
+        },
         {"animation"},
     ),
 }
@@ -84,7 +189,13 @@ _MEDIA_FIELDS = {
     "video",
     "voice",
     "animation",
+    "video_note",
 }
+
+# Media fetched from a URL can be a full video or archive; the browsing cap of
+# 20 MB is too small for that. Above Telegram's upload limit the payload goes to
+# a public host instead of being sent, which _media_kwargs decides.
+_MAX_MEDIA_BYTES = 2 * 1024 * 1024 * 1024
 
 
 def _session_key(ctx: RunContext[datatype.ContextDeps]) -> str:
@@ -182,6 +293,13 @@ async def _convert_params(
     params: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Map Bot API params to pyrogram kwargs. Returns (kwargs, error)."""
+    chat = getattr(ctx.deps.message, "chat", None) if ctx.deps.message else None
+    chat_type = getattr(chat, "type", None) if chat is not None else None
+    _markup_allows_webapp.set(
+        chat_type is pyrogram.enums.ChatType.PRIVATE
+        or getattr(chat_type, "value", chat_type) == "private"
+        or str(chat_type).rsplit(".", 1)[-1].lower() == "private"
+    )
     _, allowed, required = _METHODS[method]
     unknown = set(params) - allowed
     if unknown:
@@ -239,6 +357,11 @@ async def _convert_params(
             kwargs["reply_parameters"] = pyrogram.types.ReplyParameters(
                 message_id=int(value)
             )
+        elif key == "reply_markup":
+            markup, error = _build_markup(value)
+            if error:
+                return None, error
+            kwargs["reply_markup"] = markup
         elif method == "sendReaction" and key == "message_id":
             if value is None:
                 # JSON null means "not given": fall through to the default below.
@@ -258,11 +381,15 @@ async def _convert_params(
         elif key == "options":
             kwargs["options"] = list(value)
         elif method == "sendDocument" and key == "content":
-            kwargs["document"] = _named_media(
+            extra, note = await _media_kwargs(
                 method,
+                "document",
                 str(params.get("file_name") or "document.txt"),
                 str(value).encode("utf-8"),
             )
+            if note:
+                return None, note
+            kwargs.update(extra)
         elif (
             key in _MEDIA_FIELDS
             and isinstance(value, str)
@@ -280,7 +407,10 @@ async def _convert_params(
                     raw = raw.encode("utf-8")
             except Exception as e:
                 return None, f"Error: {e}"
-            kwargs[key] = _named_media(method, value, raw)
+            extra, note = await _media_kwargs(method, key, value, raw)
+            if note:
+                return None, note
+            kwargs.update(extra)
         elif (
             key in _MEDIA_FIELDS
             and isinstance(value, str)
@@ -292,7 +422,10 @@ async def _convert_params(
                 raw = await workspace.read_file_bytes(_session_key(ctx), rest)
             except Exception as e:
                 return None, f"Error: {e}"
-            kwargs[key] = _named_media(method, value, raw)
+            extra, note = await _media_kwargs(method, key, value, raw)
+            if note:
+                return None, note
+            kwargs.update(extra)
         elif (
             key in _MEDIA_FIELDS
             and isinstance(value, str)
@@ -304,7 +437,10 @@ async def _convert_params(
                 raw = await io.read_bytes(value, ctx)
             except Exception as e:
                 return None, f"Error: {e}"
-            kwargs[key] = _named_media(method, value, raw)
+            extra, note = await _media_kwargs(method, key, value, raw)
+            if note:
+                return None, note
+            kwargs.update(extra)
         elif (
             key in _MEDIA_FIELDS
             and isinstance(value, str)
@@ -315,7 +451,10 @@ async def _convert_params(
             # file must carry a .name so pyrogram can infer type and file name
             # (its docs require file-like objects to set ".name").
             try:
-                raw = await safe_download_bytes(value, max_bytes=DEFAULT_MAX_BYTES)
+                # Media may be a whole video or archive; the safe_http default of
+                # 20 MB is a browsing cap, too small here. Fetches are still
+                # SSRF-guarded by that client.
+                raw = await safe_download_bytes(value, max_bytes=_MAX_MEDIA_BYTES)
             except UnsafeUrlError as e:
                 return None, f"Error: {e}"
             except Exception as e:
@@ -323,7 +462,10 @@ async def _convert_params(
                     None,
                     f"Error: Failed to download {key}: {e.__class__.__name__}",
                 )
-            kwargs[key] = _named_media(method, value, raw)
+            extra, note = await _media_kwargs(method, key, value, raw)
+            if note:
+                return None, note
+            kwargs.update(extra)
         elif key in _MEDIA_FIELDS:
             return None, (
                 f"Error: {key} must be an http(s) URL, a work:// file reference "
@@ -347,14 +489,79 @@ _DEFAULT_MEDIA_EXT: dict[str, str] = {
     "sendVideo": ".mp4",
     "sendVoice": ".ogg",
     "sendAnimation": ".gif",
+    "sendVideoNote": ".mp4",
 }
 
 
-def _named_media(method: str, url: str, raw: bytes) -> BytesIO:
-    """Wrap bytes in a BytesIO carrying a filename for pyrogram.
+_markup_allows_webapp: ContextVar[bool] = ContextVar(
+    "kmua_markup_allows_webapp", default=False
+)
 
-    url is an http(s) URL, a work:// reference or a plain file name.
+
+def _build_markup(raw: Any) -> tuple[Any, str | None]:
+    """Build a pyrogram reply_markup from a small JSON description.
+
+    Shape: {"kind": "inline"|"reply"|"remove", "rows": [[button, ...], ...]}
+    A button is {"text": str, "url"?: str, "web_app"?: str, "callback_data"?: str,
+    "switch_inline_query"?: str}. Exactly one action field is required; a plain
+    button with only text is rejected because Telegram would ignore it.
     """
+    if raw is None or (isinstance(raw, str) and raw.strip().lower() in ("none", "remove")):
+        return None, None
+    if not isinstance(raw, dict):
+        return None, "Error: reply_markup must be an object."
+    kind = str(raw.get("kind") or "inline").lower()
+    if kind in ("remove", "none"):
+        return None, None
+    rows = raw.get("rows")
+    if not isinstance(rows, list) or not rows:
+        return None, "Error: reply_markup.rows must be a non-empty list of rows."
+
+    def build_button(spec: Any) -> Any:
+        if not isinstance(spec, dict) or not str(spec.get("text") or "").strip():
+            raise ValueError("each button needs a text")
+        text = str(spec["text"])
+        if spec.get("web_app"):
+            return pyrogram.types.InlineKeyboardButton(
+                text, web_app=pyrogram.types.WebAppInfo(
+                    url=str(spec["web_app"]),
+                )
+            )
+        if spec.get("url"):
+            return pyrogram.types.InlineKeyboardButton(text, url=str(spec["url"]))
+        if spec.get("callback_data"):
+            return pyrogram.types.InlineKeyboardButton(
+                text, callback_data=str(spec["callback_data"])
+            )
+        if spec.get("switch_inline_query") is not None:
+            return pyrogram.types.InlineKeyboardButton(
+                text, switch_inline_query=str(spec["switch_inline_query"])
+            )
+        if kind == "reply":
+            return pyrogram.types.KeyboardButton(text)
+        raise ValueError(f"button '{text}' has no action (url/web_app/callback_data)")
+
+    try:
+        built_rows = [[build_button(b) for b in row] for row in rows]
+    except (TypeError, ValueError) as e:
+        return None, f"Error: {e}"
+    if any(
+        getattr(b, "web_app", None) is not None for row in built_rows for b in row
+    ) and not _markup_allows_webapp.get():
+        return None, (
+            "Error: 'web_app' buttons only work in a private chat with the bot; "
+            "Telegram rejects them in groups. Use 'url' for a plain link button."
+        )
+    if kind == "reply":
+        return (
+            pyrogram.types.ReplyKeyboardMarkup(built_rows, resize_keyboard=True),
+            None,
+        )
+    return pyrogram.types.InlineKeyboardMarkup(built_rows), None
+
+
+def _media_name(method: str, url: str) -> str:
+    """File name for a media reference, using the method's default extension."""
     from urllib.parse import unquote, urlparse
 
     if url.startswith("work://"):
@@ -366,13 +573,49 @@ def _named_media(method: str, url: str, raw: bytes) -> BytesIO:
     name = path_part.rsplit("/", 1)[-1]
     if not name or name in (".", ".."):
         name = "file"
-    suffix = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-    if not suffix:
+    if "." not in name:
         # No extension: fall back to the method's default so pyrogram can
         # infer the media type. Any explicit extension is kept as-is.
         name += _DEFAULT_MEDIA_EXT.get(method, ".bin")
+    return name
+
+
+_UPLOAD_HINT = (
+    "The file is {size} MB, above Telegram's 50 MB bot limit, so it was "
+    "uploaded instead: {url}\nSend this link to the user with a sendMessage "
+    "call (a 'url' button is fine too). Host: {host}."
+)
+
+
+async def _media_kwargs(
+    method: str, field: str, url: str, raw: bytes
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Return {field: payload} for a send, or an upload-link instruction.
+
+    Files above Telegram's bot upload cap cannot be sent as attachments; they
+    are uploaded to a public host and the caller is told to send the link.
+    """
+    if len(raw) > UPLOAD_THRESHOLD_BYTES:
+        try:
+            link, host = await upload_file(_media_name(method, url), raw)
+        except UploadError as e:
+            return None, (
+                f"Error: the file is {len(raw) / 1048576:.1f} MB, over "
+                f"Telegram's 50 MB bot limit, and uploading it failed: {e}. "
+                "Tell the user the file could not be delivered."
+            )
+        size = f"{len(raw) / 1048576:.1f}"
+        return None, _UPLOAD_HINT.format(size=size, url=link, host=host)
+    return {field: _named_media(method, url, raw)}, None
+
+
+def _named_media(method: str, url: str, raw: bytes) -> BytesIO:
+    """Wrap bytes in a BytesIO carrying a filename for pyrogram.
+
+    url is an http(s) URL, a work:// reference or a plain file name.
+    """
     media = BytesIO(raw)
-    media.name = name
+    media.name = _media_name(method, url)
     return media
 
 
@@ -396,6 +639,23 @@ async def tg(
     - sendMessage: text, parse_mode (HTML / MarkdownV2), disable_web_page_preview, reply_to_message_id
 
     Media fields accept a public http(s) URL, a work:// file reference from this chat's workspace, or a kmua:// codebase file.
+    Files above Telegram's 50 MB bot upload limit are uploaded to catbox/gofile
+    automatically and the tool returns the link with instructions: send that
+    link to the user with sendMessage (or as a 'url' button).
+
+    reply_markup (accepted by every send*/edit* method) is a JSON object:
+      {"kind": "inline", "rows": [[{"text": "Open game", "web_app": "https://..."}]]}
+      {"kind": "inline", "rows": [[{"text": "Site", "url": "https://..."},
+                                    {"text": "Pick", "callback_data": "x"}]]}
+      {"kind": "reply",  "rows": [[{"text": "Yes"}, {"text": "No"}]]}
+      pass "remove" to strip an existing keyboard.
+    A button needs exactly one of url / web_app / callback_data / switch_inline_query
+    (reply keyboards take plain text buttons). web_app only works in private chats.
+
+    Also available: editMessageText, editMessageReplyMarkup, editMessageCaption,
+    deleteMessage, copyMessage, forwardMessage, pinChatMessage, unpinChatMessage,
+    sendLocation, sendVenue, sendContact, sendMediaGroup, sendChatAction,
+    sendVideoNote, sendGame (game_short_name), setGameScore.
 
     kmua extensions:
     - scheduleMessage: text, schedule_time (ISO 8601, must be in the future).
