@@ -165,3 +165,16 @@ old image and recreates the container; the old source tree is still in git at
   history compaction, and provider limits are independent and remain unchanged.
 - Rejected estimating tokens from reply length or using daily totals: neither
   can represent the cost of this particular turn, including its retries.
+
+## Approved image generation
+
+- Use the existing image tool and the configured `cx/gpt-image-2.5` route
+  through 9Router. Keep the full model identifier on the wire for providers
+  that require it. The generation model is set independently of the chat and
+  vision models and can be changed in settings followed by a restart.
+- Check the verified Telegram sender both when exposing the tool and when
+  executing it. Owners are approved by default; other users require an
+  explicit ID. Rejected global access and an automatic model fallback because
+  either could spend credits in ways the operator did not approve.
+- Add image request tokens to the chat turn total only when the provider
+  reports them. For image-only turns, send the total after the image.

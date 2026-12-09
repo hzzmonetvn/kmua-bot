@@ -48,10 +48,11 @@ async def prepare_sticker_tools(
 async def prepare_image_tools(
     ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition
 ) -> ToolDefinition | None:
-    """Show the image tool when either image service is available."""
-    if (
-        image_gen.image_gen_client is not None
-        or image_gen.image_edit_client is not None
+    """Show image tools only to approved users when an image service is configured."""
+    from .image import can_use_image_tools
+
+    if can_use_image_tools(ctx.deps) and (
+        image_gen.image_gen_client is not None or image_gen.image_edit_client is not None
     ):
         return tool_def
     return None

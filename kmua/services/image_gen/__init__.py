@@ -1,6 +1,5 @@
 import asyncio
 import base64
-import base64
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Literal, cast
@@ -19,6 +18,8 @@ class ImageGenResult:
     data: bytes | None = None
     revised_prompt: str | None = None
     error: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
 
 
 @dataclass
@@ -27,6 +28,21 @@ class ImageEditResult:
     data: bytes | None = None
     revised_prompt: str | None = None
     error: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+def _image_usage(response: ImagesResponse) -> tuple[int, int]:
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return 0, 0
+    input_tokens = getattr(usage, "input_tokens", None)
+    output_tokens = getattr(usage, "output_tokens", None)
+    if input_tokens is None:
+        input_tokens = getattr(usage, "prompt_tokens", 0)
+    if output_tokens is None:
+        output_tokens = getattr(usage, "completion_tokens", 0)
+    return (input_tokens or 0, output_tokens or 0)
 
 
 async def _url_to_bytes(url: str, proxy: str | None = None) -> bytes:
@@ -93,7 +109,7 @@ class _ImageGenerationClient:
         self,
         prompt: str,
         size: str = "1024x1024",
-        quality: str = "standard",
+        quality: str = "auto",
         n: int = 1,
     ) -> ImageGenResult:
         try:
@@ -108,7 +124,7 @@ class _ImageGenerationClient:
                 n=n,
                 response_format="b64_json",
             )
-            if response.data is None:
+            if not response.data:
                 return ImageGenResult(
                     success=False, error="No image data returned by the model."
                 )
@@ -121,10 +137,13 @@ class _ImageGenerationClient:
                 return ImageGenResult(
                     success=False, error="No image data returned by the model."
                 )
+            input_tokens, output_tokens = _image_usage(response)
             return ImageGenResult(
                 success=True,
                 data=image_bytes,
                 revised_prompt=item.revised_prompt,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
             )
         except Exception as e:
             logger.error(f"ImageGen error: {e.__class__.__name__}: {e}")
@@ -187,10 +206,13 @@ class _ImageEditClient:
                 return ImageEditResult(
                     success=False, error="No image data returned by the model."
                 )
+            input_tokens, output_tokens = _image_usage(response)
             return ImageEditResult(
                 success=True,
                 data=result_bytes,
                 revised_prompt=item.revised_prompt,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
             )
         except Exception as e:
             logger.error(f"ImageEdit error: {e.__class__.__name__}: {e}")
@@ -216,7 +238,7 @@ def _make_openai_client_args(spec: str) -> dict[str, str]:
     return {
         "api_key": provider_cfg.key,
         "base_url": provider_cfg.url,
-        "model": model_name,
+        "model": spec.strip() if provider_cfg.keep_spec_as_model else model_name,
     }
 
 

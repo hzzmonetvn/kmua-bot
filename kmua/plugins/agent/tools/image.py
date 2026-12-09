@@ -6,6 +6,7 @@ from typing import Literal
 import pyrogram
 from pydantic_ai import ModelRetry, RunContext, ToolReturn
 from pydantic_ai.messages import BinaryContent, ModelRequest, UserPromptPart
+from pydantic_ai.usage import RunUsage
 
 from kmua.common import memttlcache
 from kmua.common.utils import is_explicit_reply
@@ -14,6 +15,25 @@ from kmua.logger import logger
 from kmua.services import image_gen
 
 from .. import datatype, state, turn_tokens
+
+
+def can_use_image_tools(deps: datatype.ContextDeps) -> bool:
+    message = deps.message
+    if message is None or message.sender_chat is not None or deps.is_guest_mode:
+        return False
+    caller = deps.callback_user
+    if caller is not None and (message.from_user is None or not message.from_user.is_bot):
+        return False
+    caller = caller or message.from_user
+    return bool(
+        caller is not None
+        and not caller.is_bot
+        and caller.id == deps.user_id
+        and (
+            caller.id in app_config.owners
+            or caller.id in app_config.agent_image_allowed_users
+        )
+    )
 
 
 async def _download_with_timeout(
@@ -120,6 +140,9 @@ async def _generate_image(
         action=pyrogram.enums.chat_action.ChatAction.UPLOAD_PHOTO,
     )
     result = await gen_client.generate(prompt=prompt, size=size)
+    turn_tokens.record(
+        RunUsage(input_tokens=result.input_tokens, output_tokens=result.output_tokens)
+    )
     if not result.success or not result.data:
         raise ModelRetry(f"Image generation failed: {result.error}")
     try:
@@ -245,6 +268,9 @@ async def _edit_image(
         image_filename="image.jpg" if mime_type == "image/jpeg" else "image.png",
         image_mime_type=mime_type,
     )
+    turn_tokens.record(
+        RunUsage(input_tokens=result.input_tokens, output_tokens=result.output_tokens)
+    )
     if not result.success or not result.data:
         return ToolReturn(
             return_value=ImageOperationResult(
@@ -304,6 +330,12 @@ async def image_ops(
         size: Only used for "generate" — image dimensions: "1024x1024"
             (default), "1792x1024" or "1024x1792" (where supported).
     """
+    if not can_use_image_tools(ctx.deps):
+        return ToolReturn(
+            return_value=ImageOperationResult(
+                success=False, message="Image tools are restricted to approved users."
+            )
+        )
     if operation == "generate":
         return await _generate_image(ctx, prompt, size)
     return await _edit_image(ctx, prompt)

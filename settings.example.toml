@@ -63,6 +63,10 @@ redis_password = ""
 agent = true
 agent_model = "cx/codex-auto-review" # Model chat chính của bot.
 agent_model_multimodal = "cx/gpt-6-luna" # Model phụ để AI đọc ảnh/sticker; bỏ trống thì dùng agent_model.
+# Bật tạo ảnh qua 9Router: bỏ dấu # nếu provider cx đã được cấu hình.
+# agent_image_gen_model = "cx/gpt-image-2.5"
+# Telegram ID được duyệt tạo/sửa ảnh, ngoài owner. Khởi động lại sau khi đổi.
+agent_image_allowed_users = []
 agent_messages_threshold = 20
 # Giới hạn trên mỗi lượt: số request tới model và lần gọi công cụ.
 agent_request_limit = 12

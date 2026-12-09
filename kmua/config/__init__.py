@@ -469,6 +469,8 @@ class _AppConfig(pydantic.BaseModel):
     agent_image_gen_model: str | None = None
     # Edit client falls back to gen model/provider when unset.
     agent_image_edit_model: str | None = None
+    # Owners and these Telegram user IDs may generate or edit images.
+    agent_image_allowed_users: list[int] = pydantic.Field(default_factory=list)
     # Sticker semantic memory
     agent_sticker_memory: bool = False
     agent_sticker_memory_sample_rate: float = 0.5
