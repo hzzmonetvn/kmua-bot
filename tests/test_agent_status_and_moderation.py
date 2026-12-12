@@ -23,25 +23,44 @@ def _deps(chat_id=-100123, guest=False):
     return deps
 
 
+@pytest.fixture
+def clawdee(monkeypatch):
+    monkeypatch.setattr(status, "_pack_cache", None)
+    monkeypatch.setattr(status, "_reaction_history", status.OrderedDict())
+    return raw.types.messages.StickerSet(
+        set=None,
+        documents=[raw.types.Document(
+            id=id_, dc_id=2, access_hash=9, file_reference=b"ref", date=0,
+            mime_type="image/webp", size=1, attributes=[],
+        ) for id_ in (10, 20, 30)],
+        packs=[raw.types.StickerPack(emoticon="😊", documents=[10]),
+               raw.types.StickerPack(emoticon="😢", documents=[20])],
+        keywords=[],
+    )
+
+
+@pytest.mark.parametrize("text", ["cảm ơn", "một câu bình thường"])
+def test_clawdee_rotates_through_every_sticker(clawdee, text):
+    def pick(chat_id):
+        return FileId.decode(status._reaction_file_id(clawdee, text, chat_id)).media_id
+
+    cycle = [pick(123), pick(123), pick(123)]
+    assert set(cycle) == {10, 20, 30}
+    if text == "cảm ơn":
+        assert cycle[0] == pick(456) == pick(123) == 10
+    else:
+        assert pick(123) in cycle
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("text", "media_id"), [("cảm ơn", 10), ("buồn quá", 20)])
-async def test_clawdee_mood_and_stop_button(monkeypatch, text, media_id):
-    monkeypatch.setattr(status, "_pack_cache", None)
+async def test_clawdee_mood_and_stop_button(clawdee, text, media_id):
     deps = _deps()
     deps.stop_turn_token = "a" * 24
     deps.message.text = text
     deps.message.reply_sticker = AsyncMock(return_value=SimpleNamespace(id=99))
     deps.client.edit_message_reply_markup = AsyncMock()
-    deps.client.invoke = AsyncMock(return_value=raw.types.messages.StickerSet(
-        set=None,
-        documents=[raw.types.Document(
-            id=id_, dc_id=2, access_hash=9, file_reference=b"ref", date=0,
-            mime_type="image/webp", size=1, attributes=[],
-        ) for id_ in (10, 20)],
-        packs=[raw.types.StickerPack(emoticon="😊", documents=[10]),
-               raw.types.StickerPack(emoticon="😢", documents=[20])],
-        keywords=[],
-    ))
+    deps.client.invoke = AsyncMock(return_value=clawdee)
 
     await status.show_turn_start(deps)
 

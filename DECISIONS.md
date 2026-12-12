@@ -193,3 +193,6 @@ old image and recreates the container; the old source tree is still in git at
   incoming message's tone without an extra provider call. Keep the sticker
   afterward and remove only its Stop button. Reject per-tool progress texts;
   a sticker delivery failure must not block the answer.
+- Rotate through every Clawdee sticker per chat in memory. Prefer an unused
+  mood match; otherwise draw from all unused stickers, including ones without
+  emoji tags. Reject a fixed neutral subset: it left most of the pack unused.

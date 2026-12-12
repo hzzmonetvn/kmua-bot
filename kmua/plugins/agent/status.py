@@ -7,6 +7,7 @@ import random
 import re
 import secrets
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 
 from pyrogram import Client, filters, raw
@@ -19,6 +20,8 @@ from . import datatype
 
 _PACK = "Clawdee"
 _pack_cache: tuple[float, raw.types.messages.StickerSet] | None = None
+# Keep a rotation for recent chats without growing state indefinitely.
+_reaction_history: OrderedDict[int, set[int]] = OrderedDict()
 _MOODS = (
     (r"\b(?:haha|lol|lmao|buồn cười|hài quá)\b", "😂🤣😆"),
     (r"\b(?:buồn|khóc|thất vọng|sad|crying|sorry)\b", "😢😭🥺😔"),
@@ -69,22 +72,33 @@ async def stop_turn_callback(_client: Client, query: CallbackQuery) -> None:
     await query.answer("Đã gửi yêu cầu dừng.")
 
 
-def _reaction_file_id(pack: raw.types.messages.StickerSet, text: str) -> str | None:
+def _reaction_file_id(pack: raw.types.messages.StickerSet, text: str, chat_id: int) -> str | None:
     documents = {doc.id: doc for doc in pack.documents if isinstance(doc, raw.types.Document)}
     if not documents:
         return None
+    used = _reaction_history.setdefault(chat_id, set())
+    _reaction_history.move_to_end(chat_id)
+    if len(_reaction_history) > 1024:
+        _reaction_history.popitem(last=False)
+    used.intersection_update(documents)
+    remaining = documents.keys() - used
+    if not remaining:
+        used.clear()
+        remaining = set(documents)
+
     text = text.casefold()
-    emoji = "🤔👀👋😊"
+    matches = set()
     for pattern, moods in _MOODS:
-        if any(char in text for char in moods) or re.search(pattern, text):
-            emoji = moods
+        mood_chars = moods.replace("️", "")
+        if any(char in text for char in mood_chars) or re.search(pattern, text):
+            matches = {
+                doc_id for entry in pack.packs
+                if any(char in entry.emoticon for char in mood_chars)
+                for doc_id in entry.documents if doc_id in remaining
+            }
             break
-    matches = {
-        doc_id for entry in pack.packs
-        if any(char in entry.emoticon for char in emoji.replace("️", ""))
-        for doc_id in entry.documents if doc_id in documents
-    }
-    doc = documents[random.choice(list(matches or documents))]
+    doc = documents[random.choice(list(matches or remaining))]
+    used.add(doc.id)
     return FileId(
         file_type=FileType.STICKER, dc_id=doc.dc_id, media_id=doc.id,
         access_hash=doc.access_hash, file_reference=doc.file_reference,
@@ -110,7 +124,7 @@ async def show_turn_start(deps: datatype.ContextDeps) -> None:
                 if not isinstance(pack, raw.types.messages.StickerSet):
                     return
                 _pack_cache = (now + 600, pack)
-            file_id = _reaction_file_id(_pack_cache[1], message.text or message.caption or "")
+            file_id = _reaction_file_id(_pack_cache[1], message.text or message.caption or "", deps.chat_id)
             if file_id:
                 sent = await message.reply_sticker(file_id, reply_markup=markup, disable_notification=True)
                 deps.status_message_id = getattr(sent, "id", None)
