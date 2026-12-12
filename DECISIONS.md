@@ -178,3 +178,18 @@ old image and recreates the container; the old source tree is still in git at
   either could spend credits in ways the operator did not approve.
 - Add image request tokens to the chat turn total only when the provider
   reports them. For image-only turns, send the total after the image.
+
+## Telegram settings, attachment VM, and Clawdee reactions
+
+- Preserve the private and group `/config` menus and their current permissions.
+  Use the installed Telegram client's link-preview API and exempt only the
+  config command and its callbacks from the basic-group middleware gate.
+- Use the fixed attachment extractor for verified non-owner senders. Only a
+  fresh `hypervm.sh` VM with a separate SSH identity and verified host key can
+  receive their documents. Reject arbitrary shell access and fallback routing.
+  Leave the existing owner backend unchanged. The reader stays off until
+  `agent_hypervm_host_key_fingerprint` is configured from a trusted source.
+- Send one sticker from `Clawdee` at turn start, using pack emoji tags and the
+  incoming message's tone without an extra provider call. Keep the sticker
+  afterward and remove only its Stop button. Reject per-tool progress texts;
+  a sticker delivery failure must not block the answer.

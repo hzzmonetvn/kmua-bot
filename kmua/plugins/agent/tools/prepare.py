@@ -99,6 +99,18 @@ async def prepare_sandbox_tools(
     return tool_def
 
 
+async def prepare_vm_file_reader(
+    ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    from .control import _verified_owner
+    from .file_reader import _document_source
+    from .sandbox_session import hypervm_file_reader_enabled
+
+    if _document_source(ctx) is None:
+        return None
+    enabled = app_config.agent_sandbox_host if _verified_owner(ctx) else hypervm_file_reader_enabled()
+    return tool_def if enabled else None
+
 
 async def prepare_group_moderation_tools(
     ctx: RunContext[datatype.ContextDeps], tool_def: ToolDefinition

@@ -1,31 +1,31 @@
-"""Live progress notices while the agent works.
-
-A slow tool — a VM boot, a web search, a package install — looks identical to a
-hung bot from the chat's side. This keeps one editable message per turn and
-rewrites it as each tool starts and finishes, so the user can see what is
-happening without a stream of separate messages.
-
-Edits are throttled because Telegram rejects rapid edits to the same message.
-"""
+"""Send one Clawdee reaction per turn and attach a requester-only stop button."""
 
 from __future__ import annotations
 
 import asyncio
+import random
+import re
 import secrets
 import time
 from dataclasses import dataclass
-from typing import Any
 
-from pyrogram import Client, filters
+from pyrogram import Client, filters, raw
+from pyrogram.file_id import FileId, FileType
 from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
 
-from kmua.config import app_config
 from kmua.logger import logger
 
 from . import datatype
 
-_EDIT_INTERVAL_SECONDS = 2.5
-_MAX_STATUS_CHARS = 300
+_PACK = "Clawdee"
+_pack_cache: tuple[float, raw.types.messages.StickerSet] | None = None
+_MOODS = (
+    (r"\b(?:haha|lol|lmao|buồn cười|hài quá)\b", "😂🤣😆"),
+    (r"\b(?:buồn|khóc|thất vọng|sad|crying|sorry)\b", "😢😭🥺😔"),
+    (r"\b(?:tức giận|bực|bực mình|angry|annoyed)\b", "😠😡😤"),
+    (r"\b(?:chào|cảm ơn|tuyệt|vui quá|hay quá|hello|thanks|great)\b", "😊❤️🥰👋👍"),
+    (r"\b(?:khó|lỗi|giúp|phân tích|tại sao|fix|analy[sz]e|why|help)\b", "🤔🧐💭👀"),
+)
 
 
 @dataclass
@@ -69,126 +69,65 @@ async def stop_turn_callback(_client: Client, query: CallbackQuery) -> None:
     await query.answer("Đã gửi yêu cầu dừng.")
 
 
-def _stop_button(deps: datatype.ContextDeps) -> InlineKeyboardMarkup | None:
-    token = getattr(deps, "stop_turn_token", None)
-    if not token:
+def _reaction_file_id(pack: raw.types.messages.StickerSet, text: str) -> str | None:
+    documents = {doc.id: doc for doc in pack.documents if isinstance(doc, raw.types.Document)}
+    if not documents:
         return None
-    return InlineKeyboardMarkup([[InlineKeyboardButton("⏹ Dừng tác vụ", callback_data=f"agent_stop:{token}")]])
-
-
-# Tool name -> (running text, done text). Anything not listed gets a generic line.
-_TOOL_LABELS: dict[str, tuple[str, str]] = {
-    "sandbox_exec": ("🖥️ Khởi tạo VM rồi chạy: {arg}", "🖥️ Đã chạy xong: {arg}"),
-    "read_file_via_vm": ("📄 Đang đọc file trên VM…", "📄 Đã đọc xong file"),
-    "websearch": ("🔎 Đang tìm kiếm: {arg}…", "🔎 Đã tìm kiếm xong"),
-    "webfetch": ("🌐 Đang đọc trang web: {arg}…", "🌐 Đã đọc xong trang"),
-    "generate_image": ("🎨 Đang tạo ảnh…", "🎨 Đã tạo xong ảnh"),
-    "edit_image": ("🎨 Đang sửa ảnh…", "🎨 Đã sửa xong ảnh"),
-    "generate_video": ("🎬 Đang tạo video…", "🎬 Đã tạo xong video"),
-    "nine_router_chat": ("🤖 Đang gọi model qua 9router…", "🤖 Đã gọi xong model"),
-    "nine_router_models": ("📚 Đang lấy danh sách model…", "📚 Đã lấy xong danh sách"),
-    "generate_sticker": ("🖼️ Đang tạo sticker…", "🖼️ Đã tạo xong sticker"),
-}
-
-_ARG_KEYS = ("query", "url", "command", "prompt", "question")
-
-
-def _short(value: str, limit: int = 120) -> str:
-    value = " ".join(str(value).split())
-    return value if len(value) <= limit else value[: limit - 1] + "…"
-
-
-def _arg_from(tool_args: dict[str, Any]) -> str:
-    for key in _ARG_KEYS:
-        if tool_args.get(key):
-            return _short(tool_args[key])
-    return ""
-
-
-def _line(tool_name: str, running: bool, tool_args: dict[str, Any]) -> str:
-    labels = _TOOL_LABELS.get(tool_name)
-    if labels is None:
-        readable = tool_name.replace("_", " ")
-        return f"⚙️ Đang dùng {readable}…" if running else f"⚙️ Đã dùng xong {readable}"
-    template = labels[0] if running else labels[1]
-    if tool_name == "sandbox_exec" and running and app_config.agent_sandbox_host == "ssh.instabox.sh":
-        template = "🖥️ Đang gửi lệnh qua SSH tới Instabox: {arg}"
-    arg = _arg_from(tool_args)
-    return template.format(arg=arg) if arg else template.replace(": {arg}", "")
-
-
-async def _send(deps: datatype.ContextDeps, text: str) -> None:
-    message = deps.message
-    if message is None:
-        return
-    try:
-        async with asyncio.timeout(5):
-            sent = await deps.client.send_message(deps.chat_id, text, reply_markup=_stop_button(deps))
-    except Exception as e:
-        logger.debug(f"Status notice failed: {e.__class__.__name__}: {e}")
-        return
-    deps.status_message_id = getattr(sent, "id", None)
-
-
-async def _edit(deps: datatype.ContextDeps, text: str) -> None:
-    if getattr(deps, "status_message_id", None) is None:
-        await _send(deps, text)
-        return
-    now = time.monotonic()
-    if now - getattr(deps, "status_last_edit", 0.0) < _EDIT_INTERVAL_SECONDS:
-        return
-    deps.status_last_edit = now
-    try:
-        async with asyncio.timeout(5):
-            await deps.client.edit_message_text(
-                chat_id=deps.chat_id,
-                message_id=deps.status_message_id,
-                text=text,
-                reply_markup=_stop_button(deps),
-            )
-    except Exception as e:
-        # "message is not modified" and rate limits are normal; drop silently.
-        logger.debug(f"Status edit skipped: {e.__class__.__name__}: {e}")
+    text = text.casefold()
+    emoji = "🤔👀👋😊"
+    for pattern, moods in _MOODS:
+        if any(char in text for char in moods) or re.search(pattern, text):
+            emoji = moods
+            break
+    matches = {
+        doc_id for entry in pack.packs
+        if any(char in entry.emoticon for char in emoji.replace("️", ""))
+        for doc_id in entry.documents if doc_id in documents
+    }
+    doc = documents[random.choice(list(matches or documents))]
+    return FileId(
+        file_type=FileType.STICKER, dc_id=doc.dc_id, media_id=doc.id,
+        access_hash=doc.access_hash, file_reference=doc.file_reference,
+    ).encode()
 
 
 async def show_turn_start(deps: datatype.ContextDeps) -> None:
-    if not deps.is_guest_mode and getattr(deps, "message", None) is not None:
-        await _send(deps, "⏳ Đang xử lý yêu cầu…")
-
-
-async def notify_tool_start(
-    deps: datatype.ContextDeps, tool_name: str, tool_args: dict[str, Any]
-) -> None:
-    """Show what the agent just started doing."""
-    if deps.is_guest_mode:
+    global _pack_cache
+    message = deps.message
+    if deps.is_guest_mode or message is None:
         return
-    text = _short(_line(tool_name, True, tool_args), _MAX_STATUS_CHARS)
-    if getattr(deps, "status_message_id", None) is None:
-        await _send(deps, text)
-    else:
-        await _edit(deps, text)
-
-
-async def notify_tool_end(
-    deps: datatype.ContextDeps, tool_name: str, tool_args: dict[str, Any]
-) -> None:
-    """Update the same message once the tool returns."""
-    if deps.is_guest_mode or getattr(deps, "status_message_id", None) is None:
-        return
-    await _edit(deps, _short(_line(tool_name, False, tool_args), _MAX_STATUS_CHARS))
+    token = getattr(deps, "stop_turn_token", None)
+    markup = InlineKeyboardMarkup([[InlineKeyboardButton(
+        "⏹ Dừng tác vụ", callback_data=f"agent_stop:{token}",
+    )]]) if token else None
+    try:
+        async with asyncio.timeout(5):
+            now = time.monotonic()
+            if _pack_cache is None or _pack_cache[0] <= now:
+                pack = await deps.client.invoke(raw.functions.messages.GetStickerSet(
+                    stickerset=raw.types.InputStickerSetShortName(short_name=_PACK), hash=0,
+                ))
+                if not isinstance(pack, raw.types.messages.StickerSet):
+                    return
+                _pack_cache = (now + 600, pack)
+            file_id = _reaction_file_id(_pack_cache[1], message.text or message.caption or "")
+            if file_id:
+                sent = await message.reply_sticker(file_id, reply_markup=markup, disable_notification=True)
+                deps.status_message_id = getattr(sent, "id", None)
+    except Exception as e:
+        _pack_cache = None
+        logger.debug(f"Clawdee reaction skipped: {type(e).__name__}")
 
 
 async def clear_status(deps: datatype.ContextDeps) -> None:
-    """Remove the status message so the final reply stands alone."""
     message_id = getattr(deps, "status_message_id", None)
     if message_id is None:
         return
     deps.status_message_id = None
     try:
         async with asyncio.timeout(5):
-            await deps.client.delete_messages(deps.chat_id, message_id)
+            await deps.client.edit_message_reply_markup(
+                deps.chat_id, message_id, reply_markup=InlineKeyboardMarkup([]),
+            )
     except Exception as e:
-        logger.debug(f"Status cleanup skipped: {e.__class__.__name__}: {e}")
-
-
-__all__ = ["clear_status", "notify_tool_end", "notify_tool_start"]
+        logger.debug(f"Reaction button cleanup skipped: {type(e).__name__}")

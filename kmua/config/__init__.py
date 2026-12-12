@@ -393,7 +393,7 @@ class _AppConfig(pydantic.BaseModel):
     agent_github_token: str = ""
     agent_github_user: str = ""
     agent_github_api_url: str = "https://api.github.com"
-    # Remote sandbox used by the owner-only exec and file-reading tools.
+    # Remote sandbox used for owner commands and owner file reads.
     # Defaults target hypervm.sh: any SSH key works, the login user is "new",
     # and every connection boots a fresh disposable VM.
     # Primary sandbox: hypervm.sh boots a fresh disposable VM per connection.
@@ -406,6 +406,8 @@ class _AppConfig(pydantic.BaseModel):
     # Instabox uses this secret as the SSH username, not a password.
     agent_sandbox_instabox_token: str = ""
     agent_sandbox_host_key_fingerprint: str = ""
+    # Separate trusted HyperVM SSH fingerprint for non-owner file reads.
+    agent_hypervm_host_key_fingerprint: str = ""
     agent_sandbox_timeout: int = 120
     agent_sandbox_output_max_chars: int = 12000
 

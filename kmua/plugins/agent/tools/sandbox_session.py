@@ -1,4 +1,4 @@
-"""Remote command execution for the owner-only sandbox tools.
+"""SSH execution for owner tools and the isolated HyperVM file reader.
 
 Instabox runs each script in a new SSH session on the same VM, without
 falling back to any other machine. The legacy hypervm.sh configuration has
@@ -268,9 +268,31 @@ async def _run_one_shot(
     )
 
 
-async def _run_primary(script: str, timeout: int, toolchains: str) -> SandboxResult:
+def hypervm_file_reader_enabled() -> bool:
+    return bool(re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", app_config.agent_hypervm_host_key_fingerprint))
+
+
+async def run_hypervm_file_script(script: str, timeout: int) -> SandboxResult:
+    if not hypervm_file_reader_enabled():
+        raise SandboxUnavailable("Chưa xác minh host key SSH của hypervm.sh.")
+    # Dedicated disposable VM and identity; never inherit the owner's SSH config.
+    fingerprint = app_config.agent_hypervm_host_key_fingerprint
+    kwargs = _kwargs_for("hypervm.sh", 22, "new", "", "")
+    kwargs.update(
+        known_hosts=b"# Verify only the pinned key via client_factory\n",
+        client_factory=lambda: _PinnedHost(fingerprint),
+        server_host_key_algs=["ssh-ed25519"],
+        client_keys=[asyncssh.generate_private_key("ssh-ed25519")],
+        agent_path=None,
+        agent_forwarding=False,
+        config=None,
+    )
+    timeout = min(timeout, 120) if timeout > 0 else 120
+    return await _run_primary(script, timeout, kwargs)
+
+
+async def _run_primary(script: str, timeout: int, kwargs: dict[str, object]) -> SandboxResult:
     effective = _vm_timeout(timeout)
-    kwargs = _primary_kwargs(toolchains)
 
     if _slot.lock.locked():
         waited = time.monotonic() - (_slot.busy_since or time.monotonic())
@@ -504,7 +526,7 @@ async def run_script(
 
     primary_error: Exception | None = None
     try:
-        return await _run_primary(script, timeout, toolchains)
+        return await _run_primary(script, timeout, _primary_kwargs(toolchains))
     except LocalTargetRefused:
         raise
     except (SandboxUnavailable, TimeoutError, OSError, asyncssh.Error) as e:

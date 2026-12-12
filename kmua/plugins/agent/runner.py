@@ -212,29 +212,27 @@ async def run_agent(
         await _stop_typing_keepalive(typing_keepalive)
         return
     try:
-        coro = _run_agent_impl(
-            agi=agi,
-            client=client,
-            message=message,
-            user_id=user_id,
-            chat_id=chat_id,
-            user_prompt=user_prompt,
-            history=history,
-            deps=deps,
-            multimodal_model=multimodal_model,
-            model=model,
-            lang=lang,
-            additional_instructions=additional_instructions,
-            typing_keepalive=typing_keepalive,
-            coverage_meta=coverage_meta,
-            subject=subject,
-            session=session,
-        )
-
         async def execute_turn() -> None:
             with turn_tokens.collect(initial_usage):
                 await status.show_turn_start(deps)
-                await coro
+                await _run_agent_impl(
+                    agi=agi,
+                    client=client,
+                    message=message,
+                    user_id=user_id,
+                    chat_id=chat_id,
+                    user_prompt=user_prompt,
+                    history=history,
+                    deps=deps,
+                    multimodal_model=multimodal_model,
+                    model=model,
+                    lang=lang,
+                    additional_instructions=additional_instructions,
+                    typing_keepalive=typing_keepalive,
+                    coverage_meta=coverage_meta,
+                    subject=subject,
+                    session=session,
+                )
 
         # The turn runs as its own task so the stop button can cancel exactly
         # this turn, and so cleanup still runs when the caller cancels us.

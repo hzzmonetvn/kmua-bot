@@ -139,7 +139,10 @@ agent_github_token = ""
 agent_github_user = "" # e.g. "sv29-bot"; shown by github_whoami
 agent_github_api_url = "https://api.github.com"
 
-# Remote sandbox for the owner-only sandbox_exec and read_file_via_vm tools.
+# Owner sandbox for sandbox_exec and owner file reads. Other users' file reads
+# use only a disposable hypervm.sh VM, irrespective of these settings.
+# Verify this key with the provider before enabling non-owner file reads.
+agent_hypervm_host_key_fingerprint = "" # trusted SHA256 fingerprint for hypervm.sh
 # Primary: hypervm.sh boots a fresh disposable microVM per SSH connection, any
 # SSH key works, and the login user is "new". Its VMs are killed after 10
 # minutes, so nothing can be kept alive there.

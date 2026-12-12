@@ -167,10 +167,8 @@ class ContextDeps:
     # The real user behind an ask-user button click. The callback's own message
     # is the bot's, so ownership must be proven from the clicker instead.
     callback_user: User | None = None
-    # One editable "what the bot is doing" message per turn, so a slow tool
-    # reads as progress instead of a hang.
+    # Reaction sticker whose temporary stop button is removed after the turn.
     status_message_id: int | None = None
-    status_last_edit: float = 0.0
     stop_turn_token: str | None = None
 
     @property

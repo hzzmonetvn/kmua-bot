@@ -14,7 +14,7 @@ from typing import Any
 import pyrogram
 from pyrogram.enums import ParseMode
 from pyrogram.errors import MessageNotModified
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
 
 from kmua import database
 from kmua.config import app_config, reload_config
@@ -670,7 +670,12 @@ async def _is_admin(user: pyrogram.types.User | None) -> bool:
 
 async def _edit_menu(message: pyrogram.types.Message, text: str, markup: InlineKeyboardMarkup | None) -> None:
     try:
-        await message.edit_text(text, reply_markup=markup, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+        await message.edit_text(
+            text,
+            reply_markup=markup,
+            parse_mode=ParseMode.HTML,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )
     except MessageNotModified:
         pass
 
@@ -777,10 +782,15 @@ async def _expire_edit(user_id: int) -> None:
 @pyrogram.Client.on_message(pyrogram.filters.command("config") & pyrogram.filters.private, group=0)
 async def config_command(client: pyrogram.Client, message: pyrogram.types.Message):
     user = message.from_user
-    if message.sender_chat is not None or not await _is_admin(user):
-        await message.reply_text("Permission denied", quote=True)
+    if user is None or message.sender_chat is not None or not await _is_admin(user):
+        await message.reply_text("Permission denied")
         return
-    reply = await message.reply_text(runtime_info_telegram_text(), reply_markup=_root_markup(user.id), parse_mode=ParseMode.HTML, disable_web_page_preview=True, quote=True)
+    reply = await message.reply_text(
+        runtime_info_telegram_text(),
+        reply_markup=_root_markup(user.id),
+        parse_mode=ParseMode.HTML,
+        link_preview_options=LinkPreviewOptions(is_disabled=True),
+    )
     _SESSIONS[user.id] = ConfigSession(message_key=(reply.chat.id, reply.id))
     _PENDING_PROVIDER_DELETES.pop(user.id, None)
 
@@ -963,7 +973,7 @@ async def config_edit_message(client: pyrogram.Client, message: pyrogram.types.M
     if pending.expires_task:
         pending.expires_task.cancel()
     if message.sender_chat is not None or not await _is_admin(user):
-        await message.reply_text("Permission denied", quote=True)
+        await message.reply_text("Permission denied")
         return
     try:
         if pending.mode == "add_provider":

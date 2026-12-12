@@ -38,7 +38,6 @@ from . import (
 from .history import compact_history
 from .model_log import ModelActivityLog
 from .output import TypingKeepAlive
-from .tool_status import StatusReportingToolset
 from .prompt import _download_media_with_timeout, build_ctx_info, get_input_prompt
 from .runner import (
     get_chat_effort_override,
@@ -329,7 +328,7 @@ if app_config.agent and app_config.agent_model:
         model_settings=provider.make_model_settings(app_config.agent_model_options),
         output_type=[str, datatype.EndTurn, tools.ask_user],
         toolsets=[
-            StatusReportingToolset(FunctionToolset([
+            FunctionToolset([
                 Tool(
                     tools.image_ops,
                     prepare=tools.prepare_image_tools,
@@ -391,7 +390,7 @@ if app_config.agent and app_config.agent_model:
                 Tool(tools.nine_router_models, prepare=tools.prepare_nine_router_tools),
                 Tool(tools.nine_router_chat, prepare=tools.prepare_nine_router_tools),
                 Tool(tools.sandbox_exec, prepare=tools.prepare_sandbox_tools, sequential=True),
-                Tool(tools.read_file_via_vm, prepare=tools.prepare_sandbox_tools, sequential=True),
+                Tool(tools.read_file_via_vm, prepare=tools.prepare_vm_file_reader, sequential=True),
                 Tool(tools.change_chat_model, prepare=tools.prepare_owner_control_tools),
                 Tool(tools.request_bot_restart, prepare=tools.prepare_owner_control_tools),
                 # Group moderation tools; gated per chat by agent_group_manage_enabled.
@@ -426,7 +425,7 @@ if app_config.agent and app_config.agent_model:
                     prepare=tools.prepare_group_moderation_tools,
                 ),
                 Tool(tools.stop_syncmembers, prepare=tools.prepare_group_moderation_tools),
-            ])),
+            ]),
         ],
         deps_type=datatype.ContextDeps,
         capabilities=safety.build_agent_capabilities(history_processor),

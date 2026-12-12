@@ -126,7 +126,10 @@ class ChatConfigMarkup:
                 ],
                 [
                     InlineKeyboardButton(
-                        f"{i18n.t('bot.button.chat_config.verify', locale=self.lang)} {self.get_status_emoji(self.chat_config.verify_enabled)}",
+                        self.format_toggle_label(
+                            i18n.t("bot.button.chat_config.verify", locale=self.lang),
+                            self.chat_config.verify_enabled,
+                        ),
                         callback_data=self.get_callback_data("verify_enabled"),
                     ),
                 ],
@@ -173,7 +176,7 @@ async def config_chat_cmd(client: Client, message: pyrogram.types.Message):
     )
 
 
-@Client.on_callback_query(pyrogram.filters.regex("^config_chat"), group=0)
+@Client.on_callback_query(pyrogram.filters.regex(r"^config_chat (?:toggle \w+|save)$"), group=0)
 async def config_chat(client: Client, callback_query: pyrogram.types.CallbackQuery):
     message = callback_query.message
     if not message or not message.chat:

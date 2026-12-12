@@ -12,6 +12,7 @@ import shlex
 from pathlib import Path
 
 from pydantic_ai import ModelRetry, RunContext
+from pyrogram.types import Message
 
 from kmua.config import app_config
 from kmua.logger import logger
@@ -24,10 +25,25 @@ _CHUNK_BYTES = 512 * 1024
 _MAX_FILE_BYTES = 64 * 1024 * 1024
 
 
-def _is_owner(ctx: RunContext[datatype.ContextDeps]) -> bool:
-    from .control import _verified_owner
-
-    return _verified_owner(ctx)
+def _document_source(ctx: RunContext[datatype.ContextDeps]) -> Message | None:
+    deps = ctx.deps
+    message = deps.message
+    if (
+        message is None or deps.is_guest_mode or message.sender_chat is not None
+        or message.chat is None or message.chat.id != deps.chat_id
+    ):
+        return None
+    if deps.callback_user is not None and (message.from_user is None or not message.from_user.is_bot):
+        return None
+    caller = deps.callback_user or message.from_user
+    if caller is None or caller.is_bot or caller.id != deps.user_id or caller.id <= 0:
+        return None
+    if message.document is not None:
+        return message
+    reply = message.reply_to_message
+    if reply is not None and reply.document is not None and reply.chat is not None and reply.chat.id == deps.chat_id:
+        return reply
+    return None
 
 
 def _truncate(text: str) -> str:
@@ -189,31 +205,20 @@ async def read_file_via_vm(
         question: What the user wants to know about the file. Leave empty to get
             the extracted content itself.
     """
-    if not _is_owner(ctx):
-        raise ModelRetry("Chỉ owner của bot mới được đọc file qua VM.")
+    from .control import _verified_owner
 
-    message = ctx.deps.message
-    if message is None:
-        raise ModelRetry("Không có tin nhắn nào để đọc file.")
-
-    document = None
-    source = message
-    if getattr(message, "document", None):
-        document = message.document
-    elif getattr(message, "reply_to_message", None) and getattr(
-        message.reply_to_message, "document", None
-    ):
-        document = message.reply_to_message.document
-        source = message.reply_to_message
-    if document is None:
-        raise ModelRetry("Tin nhắn này không có file đính kèm để đọc.")
+    source = _document_source(ctx)
+    if source is None:
+        raise ModelRetry("Hãy đính kèm file hoặc trả lời tin nhắn có file trong cùng chat.")
+    document = source.document
+    owner = _verified_owner(ctx)
+    if not owner and not sandbox_session.hypervm_file_reader_enabled():
+        raise ModelRetry("Đọc file qua hypervm.sh chưa được bật.")
+    max_bytes = _MAX_FILE_BYTES if owner else 16 * 1024 * 1024
 
     size = document.file_size or 0
-    if size > _MAX_FILE_BYTES:
-        raise ModelRetry(
-            f"File {size / 1024 / 1024:.1f} MB vượt giới hạn "
-            f"{_MAX_FILE_BYTES // 1024 // 1024} MB."
-        )
+    if size > max_bytes or (not size and not owner):
+        raise ModelRetry(f"Chỉ đọc file có kích thước đã biết, tối đa {max_bytes // 1024 // 1024} MB.")
 
     file_name = document.file_name or f"upload-{document.file_id[:8]}"
     strategy = _classify(file_name, document.mime_type)
@@ -230,6 +235,8 @@ async def read_file_via_vm(
         raise ModelRetry("Tải file từ Telegram thất bại: bot không nhận được dữ liệu.")
 
     data = downloaded.getvalue() if hasattr(downloaded, "getvalue") else bytes(downloaded)
+    if len(data) > max_bytes:
+        raise ModelRetry(f"File vượt giới hạn {max_bytes // 1024 // 1024} MB.")
     # The SSH VM may persist. Isolate each upload, and never use a Telegram
     # filename as a path (archive dispatch only needs its suffix).
     suffix = "".join(Path(file_name).suffixes[-2:])
@@ -246,8 +253,9 @@ async def read_file_via_vm(
     script += _extract_script(strategy, remote_path) + "\n)\n"
 
     timeout = app_config.agent_sandbox_timeout
+    run_script = sandbox_session.run_script if owner else sandbox_session.run_hypervm_file_script
     try:
-        result = await sandbox_session.run_script(script, timeout)
+        result = await run_script(script, timeout)
     except TimeoutError as e:
         return f"Đọc file bị dừng: {e}"
     except sandbox_session.VmBusy as e:

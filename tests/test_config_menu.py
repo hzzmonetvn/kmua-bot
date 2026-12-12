@@ -1,7 +1,16 @@
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
-from kmua.plugins import version
+import pytest
+from pyrogram import StopPropagation
+from pyrogram.enums import ChatType
+from pyrogram.types import Chat, Message, User
+
+from kmua.database.models import ChatConfig
+from kmua.plugins import chatconfig, version
+from kmua.plugins.middlewares import before
 
 
 def _parse(tmp_path: Path, monkeypatch, content: str):
@@ -162,3 +171,70 @@ def test_add_and_delete_provider_are_separate_operations(tmp_path, monkeypatch):
 
     version._delete_provider("new-provider")
     assert "[agent_providers.new-provider]" not in settings_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_config_private_opens_and_edits_menu_with_real_reply_api(monkeypatch):
+    user = User(id=42, is_bot=False)
+    chat = Chat(id=42, type=ChatType.PRIVATE)
+    client = SimpleNamespace(send_message=AsyncMock(), edit_message_text=AsyncMock())
+    client.send_message.return_value = Message(client=client, id=2, chat=chat)
+    message = Message(client=client, id=1, from_user=user, chat=chat, text="/config")
+    monkeypatch.setattr(version.app_config, "owners", [42])
+    monkeypatch.setattr(version, "_SESSIONS", {})
+    monkeypatch.setattr(version, "runtime_info_telegram_text", lambda: "Settings")
+
+    await version.config_command(client, message)
+
+    options = client.send_message.await_args.kwargs
+    assert options["link_preview_options"].is_disabled
+    assert options["reply_markup"].inline_keyboard[0][0].callback_data == "runtime_config|groups|42|0"
+    await version._edit_menu(client.send_message.return_value, "Next", options["reply_markup"])
+    assert client.edit_message_text.await_args.kwargs["link_preview_options"].is_disabled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chat_type", [ChatType.GROUP, ChatType.SUPERGROUP])
+async def test_config_group_builds_menu_and_verification_toggle(monkeypatch, chat_type):
+    user = User(id=42, is_bot=False)
+    chat = Chat(id=-42, type=chat_type, title="Test")
+    client = SimpleNamespace(send_message=AsyncMock())
+    message = Message(client=client, id=1, from_user=user, chat=chat, text="/config")
+    config = ChatConfig(verify_enabled=False)
+    monkeypatch.setattr(chatconfig.common, "can_user_manage_bot_in_chat", AsyncMock(return_value=True))
+    monkeypatch.setattr(chatconfig.database, "get_chat_config", AsyncMock(return_value=config))
+    monkeypatch.setattr(chatconfig.database, "update_chat_config", AsyncMock(return_value=config))
+    monkeypatch.setattr(chatconfig, "chat_panel_button", lambda *_: None)
+
+    await chatconfig.config_chat_cmd(client, message)
+    keyboard = client.send_message.await_args.kwargs["reply_markup"].inline_keyboard
+    assert any(button.callback_data == "config_chat toggle verify_enabled" for row in keyboard for button in row)
+
+    query = SimpleNamespace(message=message, from_user=user, data="config_chat toggle verify_enabled",
+                            edit_message_reply_markup=AsyncMock())
+    await chatconfig.config_chat(client, query)
+    assert config.verify_enabled
+    query.edit_message_reply_markup.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_basic_group_middleware_admits_only_config_after_block_check(monkeypatch):
+    user_db = SimpleNamespace(is_blocked=False)
+    monkeypatch.setattr(before.database, "upsert_user", AsyncMock(return_value=user_db))
+    client = SimpleNamespace(me=SimpleNamespace(username="testbot"))
+    user = User(id=42, is_bot=False)
+    chat = Chat(id=-42, type=ChatType.GROUP, title="Test")
+    message = Message(client=client, id=1, from_user=user, chat=chat, text="/config@testbot")
+    query = SimpleNamespace(message=message, from_user=user, data="config_chat save",
+                            stop_propagation=Message.stop_propagation.__get__(message))
+    await before.on_m(client, message)
+    await before.on_cb(client, query)
+    message.text = "/help"
+    with pytest.raises(StopPropagation):
+        await before.on_m(client, message)
+    message.text = "/config"
+    user_db.is_blocked = True
+    with pytest.raises(StopPropagation):
+        await before.on_m(client, message)
+    with pytest.raises(StopPropagation):
+        await before.on_cb(client, query)

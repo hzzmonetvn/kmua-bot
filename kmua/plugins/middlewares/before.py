@@ -10,6 +10,8 @@ from kmua.common.utils import GROUP_CHAT_TYPES
 from kmua.config import app_config
 from kmua.logger import logger
 
+_config_command = pyrogram.filters.command("config")
+
 
 @Client.on_message(group=-100)
 async def on_m(client: Client, message: Message):
@@ -32,6 +34,8 @@ async def on_m(client: Client, message: Message):
         message.stop_propagation()
         return
     if chat.type == ChatType.GROUP:
+        if await _config_command(client, message):
+            return
         message.stop_propagation()
     if chat.type in (ChatType.SUPERGROUP, ChatType.FORUM):
         chat_db = await database.upsert_chat(chat)
@@ -114,7 +118,7 @@ async def on_cb(client: Client, callback_query: CallbackQuery):
     if user is None or chat is None:
         return
     logger.trace(f"[CallBackButton][{chat.id}]({user.id}): {callback_query.data}")
-    if chat.type in (ChatType.CHANNEL, ChatType.GROUP):
+    if chat.type == ChatType.CHANNEL:
         callback_query.stop_propagation()
     user_db = await database.upsert_user(user)
     if user_db.is_blocked:
@@ -122,6 +126,8 @@ async def on_cb(client: Client, callback_query: CallbackQuery):
         callback_query.stop_propagation()
         return
     if chat.type == ChatType.GROUP:
+        if (callback_query.data or "").startswith("config_chat "):
+            return
         callback_query.stop_propagation()
     if chat.type in GROUP_CHAT_TYPES:
         chat_db = await database.upsert_chat(chat)
