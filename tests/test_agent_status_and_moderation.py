@@ -59,7 +59,7 @@ async def test_clawdee_mood_and_stop_button(clawdee, text, media_id):
     deps.stop_turn_token = "a" * 24
     deps.message.text = text
     deps.message.reply_sticker = AsyncMock(return_value=SimpleNamespace(id=99))
-    deps.client.edit_message_reply_markup = AsyncMock()
+    deps.client.delete_messages = AsyncMock()
     deps.client.invoke = AsyncMock(return_value=clawdee)
 
     await status.show_turn_start(deps)
@@ -70,11 +70,11 @@ async def test_clawdee_mood_and_stop_button(clawdee, text, media_id):
     assert FileId.decode(args[0]).media_id == media_id
     button = kwargs["reply_markup"].inline_keyboard[0][0]
     assert button.callback_data == f"agent_stop:{deps.stop_turn_token}"
+    deps.client.delete_messages.assert_not_awaited()
     await status.clear_status(deps)
-    deps.client.edit_message_reply_markup.assert_awaited_once()
-    args, kwargs = deps.client.edit_message_reply_markup.await_args
-    assert args == (deps.chat_id, 99)
-    assert kwargs["reply_markup"].inline_keyboard == []
+    await status.clear_status(deps)
+    deps.client.delete_messages.assert_awaited_once_with(deps.chat_id, 99)
+    assert deps.status_message_id is None
     deps.client.send_message.assert_not_awaited()
 
 

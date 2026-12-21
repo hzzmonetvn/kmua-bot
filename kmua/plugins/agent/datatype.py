@@ -167,7 +167,7 @@ class ContextDeps:
     # The real user behind an ask-user button click. The callback's own message
     # is the bot's, so ownership must be proven from the clicker instead.
     callback_user: User | None = None
-    # Reaction sticker whose temporary stop button is removed after the turn.
+    # Temporary reaction sticker deleted after the turn.
     status_message_id: int | None = None
     stop_turn_token: str | None = None
 

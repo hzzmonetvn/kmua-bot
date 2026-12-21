@@ -140,8 +140,6 @@ async def clear_status(deps: datatype.ContextDeps) -> None:
     deps.status_message_id = None
     try:
         async with asyncio.timeout(5):
-            await deps.client.edit_message_reply_markup(
-                deps.chat_id, message_id, reply_markup=InlineKeyboardMarkup([]),
-            )
+            await deps.client.delete_messages(deps.chat_id, message_id)
     except Exception as e:
-        logger.debug(f"Reaction button cleanup skipped: {type(e).__name__}")
+        logger.debug(f"Reaction sticker cleanup skipped: {type(e).__name__}")

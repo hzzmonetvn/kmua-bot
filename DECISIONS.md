@@ -190,9 +190,10 @@ old image and recreates the container; the old source tree is still in git at
   Leave the existing owner backend unchanged. The reader stays off until
   `agent_hypervm_host_key_fingerprint` is configured from a trusted source.
 - Send one sticker from `Clawdee` at turn start, using pack emoji tags and the
-  incoming message's tone without an extra provider call. Keep the sticker
-  afterward and remove only its Stop button. Reject per-tool progress texts;
-  a sticker delivery failure must not block the answer.
+  incoming message's tone without an extra provider call. Delete that sticker
+  and its Stop button when the turn ends; don't leave a progress sticker next
+  to the answer. Reject per-tool progress texts; a sticker delivery failure
+  must not block the answer.
 - Rotate through every Clawdee sticker per chat in memory. Prefer an unused
   mood match; otherwise draw from all unused stickers, including ones without
   emoji tags. Reject a fixed neutral subset: it left most of the pack unused.
