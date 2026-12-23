@@ -211,8 +211,10 @@ async def comment_channel_message(client: Client, message: pyrogram.types.Messag
         user_id=channel.id,
         message_id=message.id,
     )
+    timing = turn_tokens.ResponseTiming()
     try:
         async with TypingKeepAlive(client, message):
+            started = timing.start_request()
             result = await comment_agent.run(
                 model=struct_model,
                 instructions=instructions,
@@ -227,6 +229,7 @@ async def comment_channel_message(client: Client, message: pyrogram.types.Messag
                     multimodal_model=multimodal_model,
                 ),
             )
+            timing.finish_request(started, result.usage.output_tokens)
             output = result.output
             # 这次模型调用和普通回合一样花 token, 按发言身份结算: 频道身份没有个人账户,
             # 于是记在群账上(与匿名管理、频道消息同一条规则)。
@@ -240,7 +243,7 @@ async def comment_channel_message(client: Client, message: pyrogram.types.Messag
             if output.comment:
                 try:
                     await reply_output(
-                        client, message, f"{output.comment}\n\n{turn_tokens.footer(result.usage)}"
+                        client, message, f"{output.comment}\n\n{turn_tokens.footer(result.usage, timing)}"
                     )
                 except Exception as e:
                     logger.error(

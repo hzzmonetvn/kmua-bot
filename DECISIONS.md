@@ -197,3 +197,15 @@ old image and recreates the container; the old source tree is still in git at
 - Rotate through every Clawdee sticker per chat in memory. Prefer an unused
   mood match; otherwise draw from all unused stickers, including ones without
   emoji tags. Reject a fixed neutral subset: it left most of the pack unused.
+
+## Turn timing in the token footer
+
+- Keep streaming internal; send completed text blocks in Telegram, including
+  Telegram Business. Measure TTFS from the first main model request until
+  the first non-blank text event, not the first reasoning or tool event.
+- Compute `toks/s` from the timed model responses and their output usage, not
+  from the entire turn, which may spend most of its time waiting for tools.
+  Count model steps from usage plus separately tracked model calls, not HTTP
+  retries or Telegram calls. `Time` is measured from the start of the reply
+  runner to footer formatting. Show `N/A` when the metric was not observable;
+  in particular, channel comments use a non-streaming structured response.

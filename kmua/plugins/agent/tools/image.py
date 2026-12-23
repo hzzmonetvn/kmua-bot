@@ -141,7 +141,7 @@ async def _generate_image(
     )
     result = await gen_client.generate(prompt=prompt, size=size)
     turn_tokens.record(
-        RunUsage(input_tokens=result.input_tokens, output_tokens=result.output_tokens)
+        RunUsage(requests=1, input_tokens=result.input_tokens, output_tokens=result.output_tokens)
     )
     if not result.success or not result.data:
         raise ModelRetry(f"Image generation failed: {result.error}")
@@ -269,7 +269,7 @@ async def _edit_image(
         image_mime_type=mime_type,
     )
     turn_tokens.record(
-        RunUsage(input_tokens=result.input_tokens, output_tokens=result.output_tokens)
+        RunUsage(requests=1, input_tokens=result.input_tokens, output_tokens=result.output_tokens)
     )
     if not result.success or not result.data:
         return ToolReturn(

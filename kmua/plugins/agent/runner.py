@@ -8,7 +8,13 @@ from pydantic_ai import (
     Agent,
     UserContent,
 )
-from pydantic_ai.messages import ModelMessage
+from pydantic_ai.messages import (
+    ModelMessage,
+    PartDeltaEvent,
+    PartStartEvent,
+    TextPart,
+    TextPartDelta,
+)
 from pydantic_ai.usage import RunUsage
 from pyrogram.client import Client as PyrogramClient
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -316,6 +322,7 @@ async def _run_agent_impl(
         trace.mark_trace(session, status="rejected", reject_reason="whitelist")
         return
 
+    timing = turn_tokens.ResponseTiming()
     needs_multimodal = check_needs_multimodal(user_prompt, history)
 
     override_name = await get_chat_model_override(chat_id, "main")
@@ -403,12 +410,22 @@ async def _run_agent_impl(
                 output: Any = None
                 node = agent_run.next_node
                 while not Agent.is_end_node(node):
-                    if app_config.agent_streaming and Agent.is_model_request_node(node):
-                        # Consume the provider stream internally; Telegram only
-                        # receives completed text blocks below.
-                        async with node.stream(agent_run.ctx) as request_stream:
-                            async for _ in request_stream:
-                                pass
+                    if Agent.is_model_request_node(node):
+                        started = timing.start_request()
+                        if app_config.agent_streaming:
+                            # Measure streamed text without forwarding partial chunks to Telegram.
+                            async with node.stream(agent_run.ctx) as request_stream:
+                                async for event in request_stream:
+                                    if timing.first_text is not None:
+                                        continue
+                                    if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
+                                        timing.mark_text(event.part.content)
+                                    elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
+                                        timing.mark_text(event.delta.content_delta)
+                        node = await agent_run.next(node)
+                        if Agent.is_call_tools_node(node):
+                            timing.finish_request(started, node.model_response.usage.output_tokens)
+                        continue
                     if Agent.is_call_tools_node(node):
                         for part in node.model_response.parts:
                             if part.part_kind == "text" and part.content:
@@ -446,14 +463,14 @@ async def _run_agent_impl(
                     await reply_output(
                         client,
                         message,
-                        f"{final_text}\n\n{turn_tokens.footer(agent_run.usage)}",
+                        f"{final_text}\n\n{turn_tokens.footer(agent_run.usage, timing)}",
                     )
                     full_output_parts.append(final_text)
                 elif full_output_parts or turn_tokens.content_was_sent() or isinstance(
                     output, AskUserOutput
                 ):
                     # Side messages have already gone out; send only the total.
-                    await message.reply_text(turn_tokens.footer(agent_run.usage))
+                    await message.reply_text(turn_tokens.footer(agent_run.usage, timing))
                 # 结算排在收尾动作之前: 收尾失败不该让这次调用免费。
                 await quota.settle(subject, agent_run.usage)
                 trace.mark_trace(

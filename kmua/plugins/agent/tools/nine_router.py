@@ -181,6 +181,7 @@ async def nine_router_chat(
         usage = data.get("usage") or {}
         turn_tokens.record(
             RunUsage(
+                requests=1,
                 input_tokens=int(usage.get("prompt_tokens") or 0),
                 output_tokens=int(usage.get("completion_tokens") or 0),
             )

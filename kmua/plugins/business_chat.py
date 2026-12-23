@@ -10,8 +10,8 @@ from pyrogram.types import BusinessConnection, Message
 from kmua.common.memory_store import memttlcache
 from kmua.config import app_config
 from kmua.logger import logger
-from kmua.plugins.agent.output import StreamingOutput, reply_output
-from kmua.plugins.agent.turn_tokens import footer
+from kmua.plugins.agent.output import reply_output
+from kmua.plugins.agent.turn_tokens import ResponseTiming, footer
 
 
 _chat_locks: weakref.WeakValueDictionary[tuple[str, int], asyncio.Lock] = (
@@ -92,62 +92,43 @@ async def _reply_to_business_message(client: Client, message: Message) -> None:
     async with lock:
         if not _should_reply(message):
             return
+        timing = ResponseTiming()
         history_key = f"business_chat_history:{connection_id}:{chat_id}"
         history = await memttlcache.get(history_key, [])
         timeout = app_config.agent_run_timeout
-        streaming_output: StreamingOutput | None = None
         try:
             chat_agent = _make_business_agent()
             async with asyncio.timeout(timeout if timeout > 0 else None):
+                started = timing.start_request()
                 if app_config.agent_streaming:
-                    streaming_output = StreamingOutput(client, message)
                     async with chat_agent.run_stream(
                         message.text, message_history=history
                     ) as result:
-                        async for delta in result.stream_text(delta=True):
+                        async for delta in result.stream_text(delta=True, debounce_by=None):
                             if not app_config.business_chat_enabled:
-                                await streaming_output.abort()
                                 return
-                            await streaming_output.append_delta(delta)
+                            timing.mark_text(delta)
                         answer = (await result.get_output()).strip()
-                        next_history = result.all_messages()[-_HISTORY_LIMIT:]
-                    if not app_config.business_chat_enabled:
-                        await streaming_output.abort()
-                        return
-                    if answer:
-                        streaming_output.current_text = f"{answer}\n\n{footer(result.usage)}"
-                        await streaming_output.finalize()
-                    else:
-                        await streaming_output.abort()
                 else:
                     result = await chat_agent.run(
                         message.text, message_history=history
                     )
                     answer = result.output.strip()
-                    if not answer or not app_config.business_chat_enabled:
-                        return
-                    await reply_output(client, message, f"{answer}\n\n{footer(result.usage)}")
-                    next_history = result.all_messages()[-_HISTORY_LIMIT:]
+                timing.finish_request(started, result.usage.output_tokens)
                 if not answer or not app_config.business_chat_enabled:
                     return
+                await reply_output(client, message, f"{answer}\n\n{footer(result.usage, timing)}")
+                next_history = result.all_messages()[-_HISTORY_LIMIT:]
             await memttlcache.set(
                 history_key,
                 next_history,
                 ttl=app_config.cachettl_agent_history,
             )
         except TimeoutError:
-            if streaming_output is not None:
-                await streaming_output.abort()
             logger.warning(
                 f"Telegram Business chat timed out for connection {connection_id}, chat {chat_id}"
             )
-        except asyncio.CancelledError:
-            if streaming_output is not None:
-                await streaming_output.abort()
-            raise
         except Exception:
-            if streaming_output is not None:
-                await streaming_output.abort()
             logger.exception(
                 f"Telegram Business chat failed for connection {connection_id}, chat {chat_id}"
             )
