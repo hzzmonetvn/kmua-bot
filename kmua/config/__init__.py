@@ -473,6 +473,8 @@ class _AppConfig(pydantic.BaseModel):
     agent_image_edit_model: str | None = None
     # Owners and these Telegram user IDs may generate or edit images.
     agent_image_allowed_users: list[int] = pydantic.Field(default_factory=list)
+    agent_sticker_pack_allowed_users: list[int] = pydantic.Field(default_factory=list)
+    agent_sticker_drive_api_key: str = ""
     # Sticker semantic memory
     agent_sticker_memory: bool = False
     agent_sticker_memory_sample_rate: float = 0.5

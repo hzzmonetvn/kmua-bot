@@ -49,6 +49,8 @@ from .runner import (
     set_chat_prompt_override,
 )
 from .simple_reply import word_reply
+from .tools.sticker_pack import SKILL as STICKER_PACK_SKILL
+from .tools.sticker_pack import can_manage_packs, prepare_sticker_pack, sticker_pack
 from .whitelist import is_chat_allowed
 
 agent = None
@@ -347,6 +349,7 @@ if app_config.agent and app_config.agent_model:
                     prepare=tools.prepare_sticker_tools,
                     sequential=True,
                 ),
+                Tool(sticker_pack, prepare=prepare_sticker_pack, sequential=True),
                 Tool(
                     tools.time_info
                 ),  # Unified IO tools (protocol prefixes: kmua://, work://, telegram://, http(s)://)
@@ -434,6 +437,8 @@ if app_config.agent and app_config.agent_model:
 
     @agent.instructions
     async def _dynamic_instructions(ctx: RunContext[datatype.ContextDeps]) -> str:
+        if can_manage_packs(ctx.deps):
+            return f"{ctx.deps.instructions}\n\n{STICKER_PACK_SKILL}"
         return ctx.deps.instructions
 
     memory_agent = Agent(

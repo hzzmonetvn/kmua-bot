@@ -209,3 +209,17 @@ old image and recreates the container; the old source tree is still in git at
   retries or Telegram calls. `Time` is measured from the start of the reply
   runner to footer formatting. Show `N/A` when the metric was not observable;
   in particular, channel comments use a non-streaming structured response.
+
+## GIF sticker pack skill
+
+- Use the built-in sticker pack tool rather than arbitrary shell instructions.
+  Only the bot owner and configured Telegram IDs may use it. Pack ownership
+  survives restarts in SQLite; updates cannot target third-party packs, and
+  deleting an individual sticker requires the requester to confirm.
+- Traverse public Drive folders through Drive API v3 and GitHub trees through
+  the GitHub API. Do not require private Dropbox/Drive links or scrape HTML.
+  Configure `agent_sticker_drive_api_key` locally for Drive folder listing;
+  anonymous GitHub requests may be subject to rate limits.
+- Reuse each valid GIF as silent VP9 WebM, bounded by Telegram video sticker
+  limits. Prefer partial import with reported failures over discarding an
+  otherwise usable pack. Each video pack holds at most 120 stickers.

@@ -67,6 +67,10 @@ agent_model_multimodal = "cx/gpt-6-luna" # Model phụ để AI đọc ảnh/sti
 # agent_image_gen_model = "cx/gpt-image-2.5"
 # Telegram ID được duyệt tạo/sửa ảnh, ngoài owner. Khởi động lại sau khi đổi.
 agent_image_allowed_users = []
+# Telegram ID được duyệt tạo/sửa sticker pack ngoài owner.
+agent_sticker_pack_allowed_users = []
+# Google Drive API key restricted to Drive API (required for public folder links).
+agent_sticker_drive_api_key = ""
 agent_messages_threshold = 20
 # Giới hạn trên mỗi lượt: số request tới model và lần gọi công cụ.
 agent_request_limit = 12
